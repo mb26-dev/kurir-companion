@@ -13,10 +13,14 @@ class App : Application() {
         val ch = NotificationChannel(CHANNEL, "Kurir Companion service", NotificationManager.IMPORTANCE_LOW)
         ch.setShowBadge(false)
         nm.createNotificationChannel(ch)
+        nm.createNotificationChannel(
+            NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
+        )
         EventLog.add("App started (v${BuildConfig.VERSION_NAME})")
     }
 
     companion object {
         const val CHANNEL = "service"
+        const val UPDATES = "updates"
     }
 }

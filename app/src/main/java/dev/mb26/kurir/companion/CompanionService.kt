@@ -111,6 +111,7 @@ class CompanionService : Service(), HaSocket.Listener {
         override fun run() {
             publishStatus()
             maybeAutoSync()
+            Updater.checkIfDue(applicationContext)
             Ha.flushAsync()
             handler.postDelayed(this, STATUS_INTERVAL)
         }
@@ -213,6 +214,8 @@ class CompanionService : Service(), HaSocket.Listener {
             .put("last_lazada_sync", Prefs.lastLazada)
             .put("last_result", SyncRunner.lastResult)
             .put("uptime_min", (System.currentTimeMillis() - startedAt) / 60_000)
+            .put("latest_version", Updater.latest)
+            .put("update_available", Updater.available)
         val state = when {
             busy.isNotEmpty() -> "syncing"
             !acc -> "needs accessibility"

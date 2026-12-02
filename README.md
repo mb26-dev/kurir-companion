@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.1"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -46,6 +46,7 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 - **Doesn't get in your way** – a scheduled sync waits while you are using the tablet (screen on) and switches the screen off again when it is done.
 - **Controlled from Home Assistant** – start a sync from an automation, get a status sensor back.
 - **Safe by design** – it only opens lists, orders and tracking pages. Buttons that confirm, pay, cancel, return, refund, rate, chat or copy are never pressed (English and Thai labels).
+- **Updates itself** – checks the GitHub releases every 6 hours, shows a notification and installs a new version with one tap.
 - Looks and feels like the Home Assistant Companion app.
 
 ## 🔗 How it works with Kurir
@@ -90,7 +91,7 @@ adb shell settings put secure accessibility_enabled 1
 (`enabled_accessibility_services` replaces the list – append with `:` if other accessibility services are active.)
 </details>
 
-Updates install over the old version; settings and permissions stay.
+**Updates:** when a new release is out, the app shows a notification and an **Install** button under *App update*. The first time Android asks you to allow Kurir Companion to install apps. Settings and permissions stay.
 
 ## 🏠 Home Assistant
 
@@ -135,6 +136,8 @@ mode: parallel
 ```
 
 ### Events the app sends
+
+The sensor also carries `latest_version` and `update_available`, e.g. for a notification in Home Assistant.
 
 | Event | When | Main fields |
 |---|---|---|

@@ -204,6 +204,7 @@ private fun CompanionScreen() {
             ) {
                 item { OverviewCard(tick) }
                 item { ActionsCard() }
+                item { UpdateCard(tick) }
                 item { PermissionsCard(tick) }
                 item { ConnectionCard() }
                 item { BehaviourCard() }
@@ -346,6 +347,42 @@ private fun ActionsCard() {
                 modifier = Modifier.weight(1f),
             ) { Text("Test event") }
         }
+    }
+}
+
+@Composable
+private fun UpdateCard(tick: Int) {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val t = tick
+    val avail = Updater.available
+    val sub = when {
+        Updater.state.isNotEmpty() -> Updater.state
+        avail -> "Version ${Updater.latest} is ready to install"
+        Updater.latest.isNotEmpty() -> "Up to date (v${BuildConfig.VERSION_NAME})"
+        else -> "Checks GitHub every 6 hours"
+    }
+    SectionCard("App update") {
+        SettingRow(Icons.Filled.Refresh, if (avail) "Update to v${Updater.latest}" else "Kurir Companion v${BuildConfig.VERSION_NAME}", sub,
+            trailing = {
+                if (avail) {
+                    Button(
+                        onClick = {
+                            if (!ctx.packageManager.canRequestPackageInstalls()) {
+                                toast(ctx, "Allow Kurir Companion to install updates, then tap Install again")
+                                openSettings(
+                                    ctx,
+                                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")),
+                                )
+                            } else {
+                                Updater.install(ctx)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = HaBlue),
+                    ) { Text("Install") }
+                } else {
+                    OutlinedButton(onClick = { Updater.check(ctx, manual = true) }) { Text("Check") }
+                }
+            })
     }
 }
 
