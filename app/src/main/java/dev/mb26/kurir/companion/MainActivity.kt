@@ -329,12 +329,12 @@ private fun ActionsCard() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = { SyncRunner.request(ctx, Prefs.SHOPEE, "manual") },
+                onClick = { SyncRunner.request(ctx, Prefs.SHOPEE, "manual", force = true) },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = HaBlue),
             ) { Text("Shopee") }
             Button(
-                onClick = { SyncRunner.request(ctx, Prefs.LAZADA, "manual") },
+                onClick = { SyncRunner.request(ctx, Prefs.LAZADA, "manual", force = true) },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = HaBlue),
             ) { Text("Lazada") }
@@ -443,7 +443,7 @@ private fun BehaviourCard() {
             trailing = { Switch(details, { details = it; Prefs.readDetails = it }, colors = sw) })
         SettingRow(Icons.Filled.Info, "Send screens opened by hand", "Order and tracking screens you open yourself",
             trailing = { Switch(passive, { passive = it; Prefs.passiveCapture = it }, colors = sw) })
-        SettingRow(Icons.Filled.PlayArrow, "Keep Wi-Fi and CPU awake", "Tablet stays on the charger",
+        SettingRow(Icons.Filled.PlayArrow, "Keep Wi-Fi and CPU awake while charging", "Faster answers on the charger, normal sleep on battery",
             trailing = {
                 Switch(awake, {
                     awake = it

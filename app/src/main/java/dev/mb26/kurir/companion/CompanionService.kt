@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
@@ -17,7 +19,7 @@ import android.os.PowerManager
 import org.json.JSONObject
 import java.util.Calendar
 
-/** Permanent foreground service: HA websocket, status sensor, Wi-Fi/CPU locks, optional own schedule. */
+/** Permanent foreground service: HA websocket, status sensor, Wi-Fi/CPU locks while charging, optional own schedule. */
 class CompanionService : Service(), HaSocket.Listener {
 
     companion object {
@@ -41,6 +43,19 @@ class CompanionService : Service(), HaSocket.Listener {
     private val startedAt = System.currentTimeMillis()
     private var lastAutoSync = System.currentTimeMillis()
 
+    /** Re-evaluates the locks whenever the charger is plugged in or out. */
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            applyLocks()
+            publishStatus()
+        }
+    }
+
+    private fun isCharging(): Boolean {
+        val bm = getSystemService(BatteryManager::class.java)
+        return bm.isCharging
+    }
+
     val socketState: String get() = if (::socket.isInitialized) socket.state else "stopped"
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -55,6 +70,15 @@ class CompanionService : Service(), HaSocket.Listener {
         } else {
             startForeground(NOTIF_ID, n)
         }
+        val powerFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(powerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(powerReceiver, powerFilter)
+        }
         applyLocks()
         socket = HaSocket(this)
         socket.start()
@@ -67,6 +91,10 @@ class CompanionService : Service(), HaSocket.Listener {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         socket.stop()
+        try {
+            unregisterReceiver(powerReceiver)
+        } catch (_: Exception) {
+        }
         releaseLocks()
         instance = null
         EventLog.add("Service stopped")
@@ -103,7 +131,9 @@ class CompanionService : Service(), HaSocket.Listener {
     @Suppress("DEPRECATION")
     private fun applyLocks() {
         releaseLocks()
-        if (!Prefs.keepAwake) return
+        // On battery the tablet may sleep normally: the websocket survives Doze (battery unrestricted)
+        // and each sync holds its own wake lock.
+        if (!Prefs.keepAwake || !isCharging()) return
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         val modes = mutableListOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
         if (Build.VERSION.SDK_INT >= 29) modes.add(WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
@@ -142,13 +172,14 @@ class CompanionService : Service(), HaSocket.Listener {
         val cmd = data.optString("command")
         val rid = data.optString("request_id", "")
         val details: Boolean? = if (data.has("details")) data.optBoolean("details") else null
+        val force = data.optBoolean("force", false)
         EventLog.add("Command from HA: $cmd")
         when (cmd) {
-            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details)
-            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details)
+            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
+            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)
             "sync_all" -> {
-                SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details)
-                SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details)
+                SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
+                SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)
             }
             "dump_screen" -> SyncRunner.dump(applicationContext, rid, data.optString("open", ""))
             "ping", "status" -> {

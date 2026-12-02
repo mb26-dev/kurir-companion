@@ -205,4 +205,8 @@ class ShopAccessibilityService : AccessibilityService() {
     fun back() = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun home() = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    /** Turns the screen off (Android 9+). Without a PIN the next sync wakes it again directly. */
+    fun lockScreen(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) else false
 }

@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.0"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -41,7 +41,9 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 - **Shop push notifications** – every Shopee and Lazada notification is forwarded to Home Assistant with its full text.
 - **Live courier map (Shopee)** – when the tracking page shows the courier on a map, the app takes a picture of the map and uploads it to Home Assistant, so you can show it on your dashboard.
 - **Screens you open yourself** – order and tracking screens you browse by hand are sent too (optional).
-- **Runs permanently** – foreground service, starts on boot and after updates, keeps Wi-Fi in low-latency mode, queues events while Home Assistant is offline and delivers them later.
+- **Runs permanently** – foreground service, starts on boot and after updates, queues events while Home Assistant is offline and delivers them later.
+- **Battery friendly** – on battery the tablet sleeps normally; Wi-Fi low-latency and CPU locks are only held on the charger (optional) and during a sync.
+- **Doesn't get in your way** – a scheduled sync waits while you are using the tablet (screen on) and switches the screen off again when it is done.
 - **Controlled from Home Assistant** – start a sync from an automation, get a status sensor back.
 - **Safe by design** – it only opens lists, orders and tracking pages. Buttons that confirm, pay, cancel, return, refund, rate, chat or copy are never pressed (English and Thai labels).
 - Looks and feels like the Home Assistant Companion app.
@@ -59,7 +61,7 @@ Kurir Companion finds the tracking numbers, Kurir keeps tracking them with the c
 
 ## 📋 Requirements
 
-- A **dedicated Android device** (8.0+, Android 11+ for the courier map) that stays **on the charger** – an old tablet or phone is perfect.
+- An **Android device** (8.0+, Android 11+ for the courier map) with the shop apps – a spare tablet or phone is perfect, but a tablet you use every day works too.
 - The **Shopee** (`com.shopee.th`) and/or **Lazada** (`com.lazada.android`) app, logged in, app language **English**. Tested with the Thai shops.
 - Home Assistant with [Kurir](https://github.com/mb26-dev/ha-kurir) installed and a **long-lived access token** (Profile → Security).
 - No screen lock PIN on the device (the app wakes the screen to read the shop apps).
@@ -107,6 +109,7 @@ data:
   event_data:
     command: sync_shopee      # sync_shopee | sync_lazada | sync_all | ping | dump_screen
     device: pad_6             # optional: only this device
+    force: false              # optional: true = run even while the tablet is in use
 ```
 
 Example schedule – Shopee every hour at :05, Lazada at :35, during the day:
@@ -135,7 +138,7 @@ mode: parallel
 
 | Event | When | Main fields |
 |---|---|---|
-| `kurir_companion_sync` | after every sync | `shop`, `ok`, `list_text`, `orders[]` (`list_entry`, `detail_text`, `tracking_text`, `tracking_numbers`, `couriers`, `map_url`), `tracking_numbers`, `couriers` |
+| `kurir_companion_sync` | after every sync (also when a sync was skipped because the tablet stayed in use for 45 min: `skipped: true`) | `shop`, `ok`, `list_text`, `orders[]` (`list_entry`, `detail_text`, `tracking_text`, `tracking_numbers`, `couriers`, `map_url`), `tracking_numbers`, `couriers` |
 | `kurir_companion_notification` | every shop push | `shop`, `title`, `text`, `big_text`, `tracking_numbers`, `couriers` |
 | `kurir_companion_screen` | a shop screen you opened by hand | `shop`, `text`, `tracking_numbers` |
 | `kurir_companion_dump` | answer to `dump_screen` | node tree of the current screen (for troubleshooting) |
@@ -181,7 +184,7 @@ recorder:
 ## ⚠️ Good to know
 
 - The app reads the shop apps through Android's accessibility service. A shop app update can change its layout; open an issue with a `dump_screen` result if a sync stops working.
-- The device is busy for 1–3 minutes per sync. Don't use it for anything else at the :05/:35 marks of the example schedule.
+- A sync takes 1–3 minutes. While you use the tablet, scheduled syncs wait (up to 45 minutes) and start as soon as the screen is off. The Shopee/Lazada buttons in the app always sync right away.
 - Kurir Companion is a personal project and not affiliated with Shopee, Lazada or any courier.
 
 ## 🛠️ Building from source

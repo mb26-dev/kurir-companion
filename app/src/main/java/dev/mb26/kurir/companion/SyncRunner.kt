@@ -5,21 +5,45 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import org.json.JSONObject
+import java.util.Collections
 import java.util.concurrent.Executors
 
-/** Runs app syncs one after another and reports each result to Home Assistant. */
+/**
+ * Runs app syncs one after another and reports each result to Home Assistant.
+ * A scheduled sync waits while somebody is using the tablet and turns the screen off again afterwards.
+ */
 object SyncRunner {
     private val exec = Executors.newSingleThreadExecutor()
+    private val queued = Collections.synchronizedSet(HashSet<String>())
+
+    /** Longest wait for the tablet to become idle before a scheduled sync is skipped. */
+    private const val MAX_WAIT_MS = 45 * 60 * 1000L
+    private const val POLL_MS = 20_000L
 
     @Volatile var current = ""
         private set
     @Volatile var lastResult = ""
         private set
 
-    fun request(ctx: Context, pkg: String, requestId: String, details: Boolean? = null) {
-        EventLog.add("Sync queued: ${Prefs.shopOf(pkg)}")
+    /**
+     * Queues a sync. [force] runs it even while the tablet is in use (the buttons in the app do that).
+     * A second request for a shop that is already waiting is dropped.
+     */
+    fun request(ctx: Context, pkg: String, requestId: String, details: Boolean? = null, force: Boolean = false) {
+        val shop = Prefs.shopOf(pkg)
+        if (!queued.add(pkg)) {
+            EventLog.add("Sync $shop already queued")
+            return
+        }
+        EventLog.add("Sync queued: $shop")
         val app = ctx.applicationContext
-        exec.execute { runSync(app, pkg, requestId, details ?: Prefs.readDetails) }
+        exec.execute {
+            try {
+                runSync(app, pkg, requestId, details ?: Prefs.readDetails, force)
+            } finally {
+                queued.remove(pkg)
+            }
+        }
     }
 
     fun dump(ctx: Context, requestId: String, open: String) {
@@ -35,12 +59,63 @@ object SyncRunner {
         }
     }
 
-    private fun runSync(ctx: Context, pkg: String, rid: String, details: Boolean) {
+    /** True while the screen is on - somebody uses the tablet, or a sync just left it on. */
+    private fun inUse(ctx: Context): Boolean = ctx.getSystemService(PowerManager::class.java).isInteractive
+
+    /** Waits until the tablet is idle. Returns false when it stayed in use for [MAX_WAIT_MS]. */
+    private fun waitUntilIdle(ctx: Context, shop: String): Boolean {
+        if (!inUse(ctx)) return true
+        EventLog.add("Sync $shop waits: tablet in use")
+        setBusy("$shop (waiting, tablet in use)")
+        val until = System.currentTimeMillis() + MAX_WAIT_MS
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(POLL_MS)
+            if (!inUse(ctx)) {
+                // Give a screen that just went off a moment, the user may only have pressed power.
+                Thread.sleep(5_000)
+                if (!inUse(ctx)) return true
+            }
+        }
+        return false
+    }
+
+    private fun cpuLock(ctx: Context, tag: String, ms: Long): PowerManager.WakeLock =
+        ctx.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)
+            .apply {
+                setReferenceCounted(false)
+                acquire(ms)
+            }
+
+    private fun runSync(ctx: Context, pkg: String, rid: String, details: Boolean, force: Boolean) {
         val shop = Prefs.shopOf(pkg)
+        // Keeps the CPU running for this sync only, including the wait for an idle tablet.
+        val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + 10 * 60 * 1000L)
+        try {
+            if (!force && !waitUntilIdle(ctx, shop)) {
+                val msg = "skipped: tablet in use"
+                lastResult = "$shop $msg"
+                EventLog.add("Sync $shop $msg")
+                Ha.fireEvent(
+                    "kurir_companion_sync",
+                    JSONObject().put("shop", shop).put("request_id", rid).put("ok", false)
+                        .put("skipped", true).put("error", "tablet in use").put("finished", Time.iso())
+                )
+                setBusy("")
+                return
+            }
+            runSyncNow(ctx, pkg, shop, rid, details)
+        } finally {
+            if (cpu.isHeld) cpu.release()
+        }
+    }
+
+    private fun runSyncNow(ctx: Context, pkg: String, shop: String, rid: String, details: Boolean) {
         val t0 = System.currentTimeMillis()
         val res = JSONObject().put("shop", shop).put("request_id", rid).put("started", Time.iso(t0))
         var lock: PowerManager.WakeLock? = null
         var prev = ""
+        val screenWasOff = !inUse(ctx)
         EventLog.add("Sync $shop started")
         setBusy(shop)
         try {
@@ -59,6 +134,14 @@ object SyncRunner {
             } catch (_: Exception) {
             }
             lock?.let { if (it.isHeld) it.release() }
+            // The sync switched the screen on - switch it off again so the battery is not drained.
+            if (screenWasOff) {
+                try {
+                    Thread.sleep(1_500)
+                    ShopAccessibilityService.instance?.lockScreen()
+                } catch (_: Exception) {
+                }
+            }
             val secs = (System.currentTimeMillis() - t0) / 1000
             res.put("finished", Time.iso()).put("duration_s", secs)
             val ok = res.optBoolean("ok")

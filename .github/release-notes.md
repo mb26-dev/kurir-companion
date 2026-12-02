@@ -1,15 +1,12 @@
-## Kurir Companion v0.3.0 – first public release
+## Kurir Companion v0.3.1 – battery friendly
 
-Android companion app for [Kurir](https://github.com/mb26-dev/ha-kurir): reads your Shopee and Lazada orders on a dedicated Android device and sends courier, tracking number, scan timeline and – for Shopee – the live courier map to Home Assistant.
+For tablets you also use every day.
 
-![Kurir Companion](https://raw.githubusercontent.com/mb26-dev/kurir-companion/v0.3.0/images/app-status.png)
-
-### Highlights
-- Order sync for Shopee (*To Receive*) and Lazada (*My Orders*) including every open order's tracking page
-- Shop push notifications forwarded with their full text
-- Live courier map (Shopee) uploaded to Home Assistant
-- Runs permanently: foreground service, autostart, offline queue
-- Home Assistant style interface, Kurir icon
+### Changes
+- **Normal sleep on battery** – the Wi-Fi low-latency and CPU locks are only held while charging (setting *Keep Wi-Fi and CPU awake while charging*). On battery the tablet sleeps normally; every sync keeps the CPU awake only for its own run.
+- **Waits while you use the tablet** – a scheduled sync starts only when the screen is off. If the tablet stays in use for 45 minutes the sync is skipped and reported with `skipped: true`. Add `force: true` to the command to sync right away; the Shopee/Lazada buttons in the app always do.
+- **Screen off after a sync** – when a sync had to switch the screen on, it switches it off again afterwards.
+- A shop that is already waiting for a sync is not queued twice.
 
 ### Install
-Download `kurir-companion.apk` below and follow the [setup in the README](https://github.com/mb26-dev/kurir-companion#-installation).
+Download `kurir-companion.apk` below and install it over the old version – settings and permissions stay.
