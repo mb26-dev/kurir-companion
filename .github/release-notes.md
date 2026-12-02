@@ -1,8 +1,9 @@
-## Kurir Companion v0.3.2 – updates itself
+## Kurir Companion v0.3.3 – only the orders you still wait for
 
 ### Changes
-- **In-app updates** – the app checks the GitHub releases every 6 hours. When a new version is out you get a notification and an **Install** button under *App update*; the app downloads the APK and hands it to Android's package installer. No computer or ADB needed any more.
-- The status sensor shows `latest_version` and `update_available`.
+- **Open only what is still open** – Home Assistant can send `open_items` (product names of the orders you still wait for) with a sync command. The app then opens only the matching orders and leaves delivered ones alone, which makes a sync faster and the tablet free again sooner.
+- **Better delivered detection on Shopee** – orders that show a plain *Delivered* label or a "parcel delivered" message in *To Receive* are skipped.
+- **Lazada product names** – image file names (`O1CN…`) are no longer mistaken for the product name.
 
 ### Install
-Download `kurir-companion.apk` below and install it over the old version – settings and permissions stay. From now on the app updates itself.
+The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.

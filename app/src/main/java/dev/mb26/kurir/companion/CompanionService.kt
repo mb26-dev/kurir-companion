@@ -174,10 +174,15 @@ class CompanionService : Service(), HaSocket.Listener {
         val rid = data.optString("request_id", "")
         val details: Boolean? = if (data.has("details")) data.optBoolean("details") else null
         val force = data.optBoolean("force", false)
+        // Optional: product names of the orders that are still open in Home Assistant. Only matching cards are opened.
+        val wanted = ArrayList<String>()
+        data.optJSONArray("open_items")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(wanted::add)
+        }
         EventLog.add("Command from HA: $cmd")
         when (cmd) {
-            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
-            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)
+            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force, wanted)
+            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force, wanted)
             "sync_all" -> {
                 SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
                 SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)

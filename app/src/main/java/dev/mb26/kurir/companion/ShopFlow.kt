@@ -19,6 +19,8 @@ class ShopFlow(
     private val pkg: String,
     private val details: Boolean,
     private val maxOrders: Int,
+    /** Product names of the orders Home Assistant still waits for; empty = open every undelivered card. */
+    private val wanted: List<String> = emptyList(),
 ) {
     private companion object {
         const val MAX_PAGES = 6
@@ -32,7 +34,21 @@ class ShopFlow(
         val END_OF_LIST = Regex("(?i)you may also like|คุณอาจจะชอบ|recommended for you")
         val QTY = Regex("(?i)\\bx\\s?\\d+\\b|\\bqty\\b")
         val LZ_EVENT = Regex("\\b\\d{1,2} [A-Z][a-z]{2}-\\d{1,2} [A-Z][a-z]{2}\\b")
-        val DELIVERED = Regex("(?i)delivered on|package delivered|parcel has been (successfully )?delivered|ส่งพัสดุเรียบร้อยแล้ว")
+        val DELIVERED = Regex(
+            "(?i)delivered on|package delivered|parcel (has been )?(successfully )?delivered|order (has been )?delivered|" +
+                "delivered successfully|ส่งพัสดุเรียบร้อยแล้ว|จัดส่งสำเร็จ|ได้รับสินค้าแล้ว"
+        )
+        /** A line that is only a delivered status label ("Delivered"). */
+        val DELIVERED_LABEL = Regex("(?i)^(delivered|parcel delivered|จัดส่งแล้ว)$")
+        /** Image file names that Shopee/Lazada expose as node text (not product names). */
+        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)$")
+        val STOP_WORDS = setOf(
+            "with", "for", "and", "the", "brand", "pcs", "set", "smart", "new", "free", "returns", "days", "qty",
+            "total", "item", "items", "order", "shop", "official", "store", "mall", "delivered", "transit", "package",
+        )
+
+        fun tokens(s: String): Set<String> =
+            Regex("[a-z0-9]{3,}").findAll(s.lowercase()).map { it.value }.filter { it !in STOP_WORDS }.toSet()
         val CLOSED = Regex(
             "(?i)\\b(completed|cancelled|canceled|refunded|refund details|cancellation details|returned)\\b|สำเร็จแล้ว|ยกเลิกแล้ว|คืนเงินแล้ว"
         )
@@ -205,7 +221,8 @@ class ShopFlow(
         val screen = Nodes.bounds(r)
         val texts = Nodes.all(r, 400) { n ->
             n.isVisibleToUser && (n.text?.toString()?.trim()?.length ?: 0) >= 15 &&
-                !(n.text?.toString() ?: "").contains("฿")
+                !(n.text?.toString() ?: "").contains("฿") &&
+                !IMAGE_NAME.containsMatchIn(n.text?.toString()?.trim() ?: "")
         }
         val out = ArrayList<Card>()
         val usedTargets = HashSet<String>()
@@ -233,6 +250,8 @@ class ShopFlow(
                 if (!QTY.containsMatchIn(summary) && !QTY.containsMatchIn(context)) { rej("noQty"); continue }
                 if (!ORDER_HINT.containsMatchIn(summary) && !ORDER_HINT.containsMatchIn(context)) { rej("noHint"); continue }
                 if (DELIVERED.containsMatchIn(context)) { rej("delivered"); continue }
+                val cardLines = if (parentLines.size <= 35) parentLines else summaryLines
+                if (cardLines.any { DELIVERED_LABEL.matches(it.trim()) }) { rej("delivered"); continue }
             }
             if (CLOSED.containsMatchIn(context)) { rej("closed"); continue }
             if (!Safety.isSafe(target)) { rej("unsafe"); continue }
@@ -243,14 +262,31 @@ class ShopFlow(
                 // Lazada's delivery detail page names no product: pass the product row that follows the event row.
                 val idx = texts.indexOf(t)
                 val product = texts.drop(idx + 1).map { it.text?.toString()?.trim().orEmpty() }
-                    .firstOrNull { it.length >= 15 && !LZ_EVENT.containsMatchIn(it) }
+                    .firstOrNull { it.length >= 15 && !LZ_EVENT.containsMatchIn(it) && !IMAGE_NAME.containsMatchIn(it) }
                 if (product != null) label = "Product: $product | $label"
+            }
+            if (wanted.isNotEmpty() && !isWanted(label)) {
+                usedTargets.remove(key)
+                rej("notOpenInHA")
+                continue
             }
             out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary)))
         }
         EventLog.add("Cards: ${texts.size} texts, ${out.size} ok, skipped $why")
         // One card per order: prefer the product row over the shop header of the same order.
         return out.groupBy { it.sig }.values.map { g -> g.firstOrNull { it.productRow } ?: g.first() }
+    }
+
+    /**
+     * True when a card names one of the products Home Assistant still waits for: at least two shared words,
+     * or one shared model-like word (letters and digits, e.g. GW3000).
+     */
+    private fun isWanted(text: String): Boolean {
+        val have = tokens(text)
+        return wanted.any { w ->
+            val shared = tokens(w).intersect(have)
+            shared.size >= 2 || shared.any { t -> t.length >= 4 && t.any(Char::isDigit) && t.any(Char::isLetter) }
+        }
     }
 
     private fun readOrders(orders: JSONArray) {
