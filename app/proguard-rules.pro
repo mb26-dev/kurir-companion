@@ -1,0 +1,4 @@
+-keep class dev.mb26.kurir.companion.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

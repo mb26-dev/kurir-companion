@@ -1,0 +1,397 @@
+package dev.mb26.kurir.companion
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.net.Uri
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+/**
+ * Opens the order list of one shop app, reads it (phase 1) and then opens every open order
+ * and its tracking page (phase 2). Only clicks nodes that Safety allows.
+ * Shopee tracking pages with a live courier map are photographed and uploaded to Home Assistant.
+ */
+class ShopFlow(
+    private val a: ShopAccessibilityService,
+    private val pkg: String,
+    private val details: Boolean,
+    private val maxOrders: Int,
+) {
+    private companion object {
+        const val MAX_PAGES = 6
+        val LIST_MARKERS = listOf("My Purchases", "My Orders", "To Pay", "To Ship", "To Receive", "To Review")
+        val TRACK_KW = Regex(
+            "(?i)shipping information|order tracking|track order|tracking|track package|logistics|delivery information|" +
+                "parcel status|package \\d|ข้อมูลการจัดส่ง|ติดตาม"
+        )
+        val ORDER_HINT = Regex("(?i)\\bx\\s?\\d+\\b|total|expected delivery|delivered|in transit|to receive|shipped|item")
+        val RECOMMEND_HINT = Regex("(?i)\\bsold\\b|ขายแล้ว|you may also like|buy again save")
+        val END_OF_LIST = Regex("(?i)you may also like|คุณอาจจะชอบ|recommended for you")
+        val QTY = Regex("(?i)\\bx\\s?\\d+\\b|\\bqty\\b")
+        val LZ_EVENT = Regex("\\b\\d{1,2} [A-Z][a-z]{2}-\\d{1,2} [A-Z][a-z]{2}\\b")
+        val DELIVERED = Regex("(?i)delivered on|package delivered|parcel has been (successfully )?delivered|ส่งพัสดุเรียบร้อยแล้ว")
+        val CLOSED = Regex(
+            "(?i)\\b(completed|cancelled|canceled|refunded|refund details|cancellation details|returned)\\b|สำเร็จแล้ว|ยกเลิกแล้ว|คืนเงินแล้ว"
+        )
+    }
+
+    private var markers: List<String> = emptyList()
+    private var detailsBroken = false
+    private val mapIds = ArrayList<String>()
+    private var lastMapId: String? = null
+
+    private fun root(): AccessibilityNodeInfo? = a.shopRoot(pkg)
+    private fun hashNow(): Int = Nodes.hash(root())
+    /** Top edge of the visible recommendation feed below the orders, or null. */
+    private fun endTop(r: AccessibilityNodeInfo?): Int? =
+        Nodes.find(r) { it.isVisibleToUser && END_OF_LIST.containsMatchIn(Nodes.label(it)) }?.let { Nodes.bounds(it).top }
+
+    /** True once the recommendation feed has reached the upper half of the screen. */
+    private fun atEnd(): Boolean {
+        val r = root() ?: return true
+        val top = endTop(r) ?: return false
+        return top < Nodes.bounds(r).height() * 0.55
+    }
+
+    fun run(res: JSONObject) {
+        open()
+        settle(8000)
+        val first = root() ?: throw SyncError("app window not found")
+        markers = LIST_MARKERS.filter { Nodes.hasText(first, it) }
+
+        // Phase 1: read the whole list once, without leaving it.
+        val pages = JSONArray()
+        var lastHash = 0
+        for (page in 0 until MAX_PAGES) {
+            val r = root() ?: break
+            val lines = Nodes.lines(r)
+            val h = lines.hashCode()
+            if (page > 0 && h == lastHash) break
+            lastHash = h
+            val cut = lines.indexOfFirst { END_OF_LIST.containsMatchIn(it) }
+            pages.put((if (cut >= 0) lines.subList(0, cut) else lines).joinToString("\n"))
+            if (atEnd()) break
+            if (!scrollForward()) break
+        }
+
+        // Phase 2: open every open order and its tracking page.
+        val orders = JSONArray()
+        if (details && maxOrders > 0) readOrders(orders)
+
+        val listText = StringBuilder()
+        for (i in 0 until pages.length()) {
+            if (i > 0) listText.append("\n--- page ${i + 1} ---\n")
+            listText.append(pages.getString(i))
+        }
+        var all = listText.toString()
+        for (i in 0 until orders.length()) {
+            val o = orders.getJSONObject(i)
+            all += "\n" + o.optString("detail_text") + "\n" + o.optString("tracking_text")
+        }
+        res.put("list_text", listText.toString().take(16000))
+            .put("pages", pages.length())
+            .put("orders", orders)
+            .put("tracking_numbers", JSONArray(Extract.tracking(all)))
+            .put("couriers", JSONArray(Extract.couriers(all)))
+            .put("details_complete", !detailsBroken)
+            .put("maps", mapIds.size)
+
+        if (pkg == Prefs.SHOPEE && details) {
+            Prefs.rotateMapImages(mapIds).forEach { CompanionService.instance?.deleteImage(it) }
+        }
+    }
+
+    // ---------- opening the order lists ----------
+
+    private fun open() {
+        when (pkg) {
+            Prefs.SHOPEE -> openShopee()
+            Prefs.LAZADA -> openLazada()
+            else -> throw SyncError("unsupported app $pkg")
+        }
+    }
+
+    private fun openShopee() {
+        val launch = a.packageManager.getLaunchIntentForPackage(pkg) ?: throw SyncError("Shopee not installed")
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        a.startActivity(launch)
+        var me = Wait.poll(20_000) { Nodes.findDesc(root(), "tab_bar_button_me") }
+        if (me == null) {
+            a.back()
+            me = Wait.poll(8_000) { Nodes.findDesc(root(), "tab_bar_button_me") }
+        }
+        if (me == null) throw SyncError("Shopee: 'Me' tab not found")
+        click(me)
+        val receive = Wait.poll(12_000) { Nodes.findText(root(), "To Receive") }
+            ?: throw SyncError("Shopee: 'To Receive' not found")
+        click(receive)
+        if (!Wait.cond(12_000) { Nodes.hasText(root(), "My Purchases") }) {
+            throw SyncError("Shopee: 'My Purchases' did not open")
+        }
+        Thread.sleep(1500)
+    }
+
+    private fun openLazada() {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(Prefs.LAZADA_ORDERS_URL))
+            .setPackage(pkg)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        a.startActivity(i)
+        if (!Wait.cond(25_000, 600) { Nodes.lines(root()).any { it.contains("Total") } }) {
+            throw SyncError("Lazada: order list did not load")
+        }
+        Thread.sleep(1500)
+    }
+
+    // ---------- list handling ----------
+
+    private fun isList(r: AccessibilityNodeInfo?): Boolean {
+        if (r == null) return false
+        if (markers.isNotEmpty()) return markers.all { Nodes.hasText(r, it) }
+        return Nodes.lines(r).count { it.contains("Total") } >= 2
+    }
+
+    private fun settle(timeoutMs: Long = 6000) {
+        var prev = -1
+        val end = System.currentTimeMillis() + timeoutMs
+        Thread.sleep(600)
+        while (System.currentTimeMillis() < end) {
+            val h = hashNow()
+            if (h != 0 && h == prev) return
+            prev = h
+            Thread.sleep(700)
+        }
+    }
+
+    /** Scrolls the order list one screen down with a vertical swipe (never sideways into another tab). */
+    private fun scrollForward(): Boolean {
+        if (atEnd()) return false
+        val before = hashNow()
+        a.swipeUp()
+        Thread.sleep(1000)
+        settle(4000)
+        if (hashNow() != before) return true
+        val s = Nodes.scrollable(root()) ?: return false
+        if (!s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return false
+        Thread.sleep(1000)
+        settle(4000)
+        return hashNow() != before
+    }
+
+    /**
+     * Back to the top of the order list: both apps keep their scroll position per tab, so the list
+     * is opened again from scratch (Shopee: Me > To Receive, Lazada: order URL).
+     */
+    private fun resetList(): Boolean = try {
+        open()
+        settle(6000)
+        true
+    } catch (e: SyncError) {
+        EventLog.add("Reopen failed: ${e.message}")
+        false
+    }
+
+    private class Card(
+        val sig: String,
+        val target: AccessibilityNodeInfo,
+        val textNode: AccessibilityNodeInfo,
+        val summary: String,
+        val productRow: Boolean,
+    )
+
+    private fun findCards(r: AccessibilityNodeInfo): List<Card> {
+        val screen = Nodes.bounds(r)
+        val texts = Nodes.all(r, 400) { n ->
+            n.isVisibleToUser && (n.text?.toString()?.trim()?.length ?: 0) >= 15 &&
+                !(n.text?.toString() ?: "").contains("฿")
+        }
+        val out = ArrayList<Card>()
+        val usedTargets = HashSet<String>()
+        val why = HashMap<String, Int>()
+        val feedTop = endTop(r) ?: Int.MAX_VALUE
+        fun rej(k: String) { why[k] = (why[k] ?: 0) + 1 }
+        for (t in texts) {
+            if (Nodes.bounds(t).top >= feedTop) { rej("feed"); continue }
+            val target = Nodes.clickableAncestor(t, 6) ?: run { rej("noClick"); null } ?: continue
+            val b = Nodes.bounds(target)
+            val key = b.flattenToString()
+            if (key in usedTargets) { rej("dup"); continue }
+            if (b.height() > screen.height() * 0.7) { rej("big"); continue }
+            val summaryLines = Nodes.lines(target, 60)
+            val summary = summaryLines.joinToString(" | ")
+            if (RECOMMEND_HINT.containsMatchIn(summary)) { rej("recommend"); continue }
+            val parentLines = Nodes.lines(target.parent ?: target, 60)
+            val context = (if (parentLines.size <= 35) parentLines else summaryLines).joinToString(" | ")
+            if (pkg == Prefs.LAZADA) {
+                // Lazada: the event row of a card opens the delivery detail with courier and tracking number.
+                if (!LZ_EVENT.containsMatchIn(summary) || QTY.containsMatchIn(summary)) { rej("lzNoEvent"); continue }
+                if (DELIVERED.containsMatchIn(summary)) { rej("delivered"); continue }
+            } else {
+                // Shopee: the product row opens the order with its shipping information.
+                if (!QTY.containsMatchIn(summary) && !QTY.containsMatchIn(context)) { rej("noQty"); continue }
+                if (!ORDER_HINT.containsMatchIn(summary) && !ORDER_HINT.containsMatchIn(context)) { rej("noHint"); continue }
+                if (DELIVERED.containsMatchIn(context)) { rej("delivered"); continue }
+            }
+            if (CLOSED.containsMatchIn(context)) { rej("closed"); continue }
+            if (!Safety.isSafe(target)) { rej("unsafe"); continue }
+            usedTargets.add(key)
+            val sig = (if (pkg == Prefs.SHOPEE) context else summary + " || " + context).take(400)
+            var label = (if (context.length > summary.length) context else summary).take(1500)
+            if (pkg == Prefs.LAZADA) {
+                // Lazada's delivery detail page names no product: pass the product row that follows the event row.
+                val idx = texts.indexOf(t)
+                val product = texts.drop(idx + 1).map { it.text?.toString()?.trim().orEmpty() }
+                    .firstOrNull { it.length >= 15 && !LZ_EVENT.containsMatchIn(it) }
+                if (product != null) label = "Product: $product | $label"
+            }
+            out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary)))
+        }
+        EventLog.add("Cards: ${texts.size} texts, ${out.size} ok, skipped $why")
+        // One card per order: prefer the product row over the shop header of the same order.
+        return out.groupBy { it.sig }.values.map { g -> g.firstOrNull { it.productRow } ?: g.first() }
+    }
+
+    private fun readOrders(orders: JSONArray) {
+        val processed = HashSet<String>()
+        val seenTracking = HashSet<String>()
+        var attempts = 0
+        while (orders.length() < maxOrders && attempts < maxOrders + 4) {
+            attempts++
+            if (!resetList()) {
+                EventLog.add("Could not return to the order list (markers $markers)")
+                detailsBroken = true
+                return
+            }
+            var card: Card? = null
+            for (page in 0 until MAX_PAGES) {
+                val r = root() ?: return
+                card = findCards(r).firstOrNull { it.sig !in processed }
+                if (card != null) break
+                if (!scrollForward()) break
+            }
+            val c = card ?: return
+            processed.add(c.sig)
+            val o = openOrder(c) ?: continue
+            val tns = o.optJSONArray("tracking_numbers")
+            val key = if (tns != null && tns.length() > 0) tns.getString(0) else o.optString("detail_text").hashCode().toString()
+            if (seenTracking.add(key)) orders.put(o)
+        }
+    }
+
+    private fun openOrder(card: Card): JSONObject? {
+        val before = hashNow()
+        var clicked = card.target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) clicked = a.tapCenter(card.textNode)
+        if (!clicked) return null
+        val moved = Wait.cond(8000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }
+        if (!moved) return null
+        settle(6000)
+        val detailLines = Nodes.lines(root())
+        val o = JSONObject()
+            .put("list_entry", card.summary)
+            .put("detail_text", detailLines.joinToString("\n").take(5000))
+        lastMapId = null
+        val tracking = openTracking()
+        if (tracking != null) o.put("tracking_text", tracking.take(5000))
+        val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
+        o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
+            .put("couriers", JSONArray(Extract.couriers(all)))
+        lastMapId?.let {
+            o.put("map_image_id", it).put("map_url", "/api/image/serve/$it/original")
+        }
+        return o
+    }
+
+    private fun openTracking(): String? {
+        val r = root() ?: return null
+        val screen = Nodes.bounds(r)
+        val candidates = Nodes.all(r, 60) { n ->
+            n.isVisibleToUser && Nodes.label(n).let { TRACK_KW.containsMatchIn(it) || Extract.tracking(it).isNotEmpty() }
+        }
+        val tried = HashSet<String>()
+        for (c in candidates) {
+            val target = Nodes.clickableAncestor(c, 5) ?: continue
+            val b = Nodes.bounds(target)
+            if (!tried.add(b.flattenToString())) continue
+            if (b.height().toLong() * b.width() > screen.height().toLong() * screen.width() * 0.6) continue
+            if (!Safety.isSafe(target)) continue
+            val before = hashNow()
+            if (!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) continue
+            if (!Wait.cond(6000) { hashNow() != before }) continue
+            settle(6000)
+            val firstPage = Nodes.lines(root())
+            if (pkg == Prefs.SHOPEE) captureMap(firstPage)
+            val sb = StringBuilder(firstPage.joinToString("\n"))
+            if (scrollForward()) sb.append("\n").append(Nodes.lines(root()).joinToString("\n"))
+            a.back()
+            Thread.sleep(1200)
+            settle(4000)
+            return sb.toString()
+        }
+        return null
+    }
+
+    /** Photographs the live courier map of a Shopee tracking page and uploads it to Home Assistant. */
+    private fun captureMap(lines: List<String>) {
+        try {
+            if (lines.none { it == "Google Map" || it == "Map Marker" }) return
+            if (lines.take(6).any { it == "Delivered" || DELIVERED.containsMatchIn(it) }) {
+                EventLog.add("Map skipped: parcel delivered")
+                return
+            }
+            val r = root() ?: return
+            val screen = Nodes.bounds(r)
+            val mapNodes = Nodes.all(r, 10) { n ->
+                n.isVisibleToUser && Nodes.label(n).let { it == "Google Map" || it == "Map Marker" || (it.startsWith("©") && it.contains("Google")) }
+            }
+            if (mapNodes.isEmpty()) { EventLog.add("Map skipped: no map nodes"); return }
+            val box = Rect(Nodes.bounds(mapNodes[0]))
+            mapNodes.forEach { box.union(Nodes.bounds(it)) }
+            // The map spans the full width; when only small marker nodes are exposed, take the area above the copyright line.
+            box.left = 0
+            box.right = screen.width()
+            if (box.height() < screen.height() * 0.15) box.top = (box.bottom - screen.height() * 0.32).toInt()
+            box.top = box.top.coerceAtLeast((screen.height() * 0.06).toInt())
+            box.bottom = (box.bottom + 8).coerceAtMost(screen.height())
+            EventLog.add("Map area ${box.toShortString()} from ${mapNodes.size} nodes")
+            if (box.height() < screen.height() * 0.1 || box.height() > screen.height() * 0.7) {
+                EventLog.add("Map skipped: odd size")
+                return
+            }
+            Thread.sleep(2500) // map tiles and the courier marker need a moment
+            val shot = a.screenshot() ?: run { EventLog.add("Map skipped: no screenshot"); return }
+            if (!box.intersect(0, 0, shot.width, shot.height)) return
+            var crop = Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height())
+            if (crop.width > 900) {
+                crop = Bitmap.createScaledBitmap(crop, 900, (crop.height * 900f / crop.width).toInt(), true)
+            }
+            val out = ByteArrayOutputStream()
+            crop.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            val id = Ha.uploadImage(out.toByteArray(), "kurir-map.jpg") ?: return
+            lastMapId = id
+            mapIds.add(id)
+            EventLog.add("Courier map uploaded ($id)")
+        } catch (e: Exception) {
+            EventLog.add("Map capture failed: ${e.message}")
+        }
+    }
+
+    private fun backToList(): Boolean {
+        repeat(4) {
+            val r = root() ?: return false
+            if (isList(r)) return true
+            a.back()
+            Thread.sleep(1300)
+            settle(4000)
+        }
+        return isList(root())
+    }
+
+    private fun click(n: AccessibilityNodeInfo) {
+        val target = if (n.isClickable) n else Nodes.clickableAncestor(n, 6)
+        val ok = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (!ok) a.tapCenter(n)
+    }
+}

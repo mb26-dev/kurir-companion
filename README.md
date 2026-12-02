@@ -1,0 +1,201 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/images/logo.png" alt="Kurir Companion" width="160">
+</p>
+
+<h1 align="center">Kurir Companion</h1>
+
+<p align="center"><b>Android companion app for <a href="https://github.com/mb26-dev/ha-kurir">Kurir</a> – brings your Shopee and Lazada order and courier details into Home Assistant</b></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
+  <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
+  <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
+</p>
+
+Shopee and Lazada show the courier, the tracking number and every scan only **inside their apps** – the order mails don't, and many pushes don't either. [Kurir](https://github.com/mb26-dev/ha-kurir) can follow a parcel once it knows the tracking number. **Kurir Companion** closes that gap: it runs on a spare Android tablet or phone that has the Shopee and Lazada apps installed, reads the order and tracking screens and hands everything to Home Assistant – tracking numbers, couriers, the latest scan, and for Shopee even the **live courier map**.
+
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/images/app-status.png" alt="Kurir Companion status and permissions" width="100%"><br>
+      <sub><b>Status</b> – connection to Home Assistant, last Shopee and Lazada sync, permissions at a glance.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/images/app-settings.png" alt="Kurir Companion settings" width="100%"><br>
+      <sub><b>Settings</b> – Home Assistant URL and token, device name and how much the app reads.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/images/ha-shopee-orders.png" alt="Shopee orders in Home Assistant" width="100%"><br>
+      <sub><b>In Home Assistant</b> – Shopee orders with courier status and scan history, fed by the app and Kurir.</sub>
+    </td>
+  </tr>
+</table>
+
+## ✨ Features
+
+- **Order sync** – opens Shopee (*Me → To Receive*) or Lazada (*My Orders*), reads every page, then opens each open order and its tracking page: courier, tracking number, full scan timeline.
+- **Shop push notifications** – every Shopee and Lazada notification is forwarded to Home Assistant with its full text.
+- **Live courier map (Shopee)** – when the tracking page shows the courier on a map, the app takes a picture of the map and uploads it to Home Assistant, so you can show it on your dashboard.
+- **Screens you open yourself** – order and tracking screens you browse by hand are sent too (optional).
+- **Runs permanently** – foreground service, starts on boot and after updates, keeps Wi-Fi in low-latency mode, queues events while Home Assistant is offline and delivers them later.
+- **Controlled from Home Assistant** – start a sync from an automation, get a status sensor back.
+- **Safe by design** – it only opens lists, orders and tracking pages. Buttons that confirm, pay, cancel, return, refund, rate, chat or copy are never pressed (English and Thai labels).
+- Looks and feels like the Home Assistant Companion app.
+
+## 🔗 How it works with Kurir
+
+```
+Shopee / Lazada app ──► Kurir Companion (Android) ──► Home Assistant events
+                                                        │
+                                                        ├─ tracking number ──► kurir.add_parcel / add_from_text ──► Kurir follows the courier
+                                                        └─ status, latest scan, courier map ──► your order to-do lists and dashboard
+```
+
+Kurir Companion finds the tracking numbers, Kurir keeps tracking them with the courier every hour – also when the tablet is busy or switched off.
+
+## 📋 Requirements
+
+- A **dedicated Android device** (8.0+, Android 11+ for the courier map) that stays **on the charger** – an old tablet or phone is perfect.
+- The **Shopee** (`com.shopee.th`) and/or **Lazada** (`com.lazada.android`) app, logged in, app language **English**. Tested with the Thai shops.
+- Home Assistant with [Kurir](https://github.com/mb26-dev/ha-kurir) installed and a **long-lived access token** (Profile → Security).
+- No screen lock PIN on the device (the app wakes the screen to read the shop apps).
+
+## 📦 Installation
+
+1. Download `kurir-companion.apk` from the [latest release](https://github.com/mb26-dev/kurir-companion/releases/latest) on the device and install it.
+2. Open **Settings → Apps → Kurir Companion → ⋮ → Allow restricted settings** (Android 13+ blocks accessibility for installed APKs until you do this).
+3. Open the app, enter your **Home Assistant URL** and the **token**, tap **Save & connect**.
+4. Under **Permissions** turn on **Accessibility** and **Notification access**, set the battery to **unrestricted** and allow **Display over other apps**.
+
+<details>
+<summary>Prefer ADB? Grant everything from a computer or from Home Assistant's ADB integration</summary>
+
+```sh
+adb install -r kurir-companion.apk
+P=dev.mb26.kurir.companion
+adb shell appops set $P ACCESS_RESTRICTED_SETTINGS allow
+adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+adb shell dumpsys deviceidle whitelist +$P
+adb shell cmd notification allow_listener $P/$P.ShopNotificationListener
+adb shell settings put secure enabled_accessibility_services $P/$P.ShopAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+```
+(`enabled_accessibility_services` replaces the list – append with `:` if other accessibility services are active.)
+</details>
+
+Updates install over the old version; settings and permissions stay.
+
+## 🏠 Home Assistant
+
+### Status sensor
+
+`sensor.kurir_companion_<device>` – `online`, `syncing` or `needs accessibility`, with attributes for the connection, permissions, battery, queue and the last Shopee and Lazada sync.
+
+### Start a sync
+
+Fire the event `kurir_companion_command`:
+
+```yaml
+action: event.fire
+data:
+  event_type: kurir_companion_command
+  event_data:
+    command: sync_shopee      # sync_shopee | sync_lazada | sync_all | ping | dump_screen
+    device: pad_6             # optional: only this device
+```
+
+Example schedule – Shopee every hour at :05, Lazada at :35, during the day:
+
+```yaml
+alias: Kurir Companion schedule
+triggers:
+  - trigger: time_pattern
+    minutes: "5"
+    id: shopee
+  - trigger: time_pattern
+    minutes: "35"
+    id: lazada
+conditions:
+  - condition: time
+    after: "07:00:00"
+    before: "22:00:00"
+actions:
+  - event: kurir_companion_command
+    event_data:
+      command: "sync_{{ trigger.id }}"
+mode: parallel
+```
+
+### Events the app sends
+
+| Event | When | Main fields |
+|---|---|---|
+| `kurir_companion_sync` | after every sync | `shop`, `ok`, `list_text`, `orders[]` (`list_entry`, `detail_text`, `tracking_text`, `tracking_numbers`, `couriers`, `map_url`), `tracking_numbers`, `couriers` |
+| `kurir_companion_notification` | every shop push | `shop`, `title`, `text`, `big_text`, `tracking_numbers`, `couriers` |
+| `kurir_companion_screen` | a shop screen you opened by hand | `shop`, `text`, `tracking_numbers` |
+| `kurir_companion_dump` | answer to `dump_screen` | node tree of the current screen (for troubleshooting) |
+
+All events carry `device` and `app_version`.
+
+### Hand the parcels to Kurir
+
+The simplest connection – every tracking number the app finds is tracked by Kurir:
+
+```yaml
+alias: Kurir Companion to Kurir
+triggers:
+  - trigger: event
+    event_type: kurir_companion_sync
+    event_data:
+      ok: true
+actions:
+  - repeat:
+      for_each: "{{ trigger.event.data.orders | default([]) }}"
+      sequence:
+        - action: kurir.add_from_text
+          data:
+            text: "{{ repeat.item.tracking_text | default(repeat.item.detail_text, true) }}"
+            name: "{{ trigger.event.data.shop | capitalize }} order"
+mode: queued
+```
+
+Want more – order status, latest scan and the courier map on your own order list? Pass `list_text` and the `orders` to an **AI Task** (`ai_task.generate_data`) together with your open orders and let it return status, latest event and tracking number per order. The courier map is available as `map_url` (served by Home Assistant's image API, e.g. for a `<img>` in a button-card). The app keeps the maps of the last two Shopee syncs and deletes older ones.
+
+## 🔒 Privacy
+
+Everything stays between the device and **your** Home Assistant – no cloud, no analytics. Note that order and tracking pages contain your name, phone number and address; they arrive in the event data and are stored by the recorder like any other event. Exclude the event types from the recorder if you don't want that:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - kurir_companion_sync
+      - kurir_companion_screen
+```
+
+## ⚠️ Good to know
+
+- The app reads the shop apps through Android's accessibility service. A shop app update can change its layout; open an issue with a `dump_screen` result if a sync stops working.
+- The device is busy for 1–3 minutes per sync. Don't use it for anything else at the :05/:35 marks of the example schedule.
+- Kurir Companion is a personal project and not affiliated with Shopee, Lazada or any courier.
+
+## 🛠️ Building from source
+
+GitHub Actions builds the APK on every push. Releases are signed with the secrets `KC_KEYSTORE_B64` (base64 of the keystore) and `KC_KEYSTORE_PASSWORD`; without them the build produces an unsigned APK. A new release is published automatically when `appVersion` in `gradle.properties` changes.
+
+## ☕ Support
+
+If Kurir Companion caught a parcel your shop mails never told you about, a coffee keeps the project moving.
+
+<a href="https://ko-fi.com/mb26dev"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+
+Issues and ideas: [GitHub issues](https://github.com/mb26-dev/kurir-companion/issues).
+
+## License
+
+MIT

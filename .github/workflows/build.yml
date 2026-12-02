@@ -1,0 +1,88 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Signing key
+        env:
+          KC_KEYSTORE_B64: ${{ secrets.KC_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KC_KEYSTORE_B64" ]; then
+            echo "$KC_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kurir-companion.jks"
+            echo "KC_KEYSTORE_FILE=$RUNNER_TEMP/kurir-companion.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "No signing key available - building an unsigned APK."
+          fi
+
+      - name: Build APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KC_KEYSTORE_PASSWORD: ${{ secrets.KC_KEYSTORE_PASSWORD }}
+        run: |
+          set -o pipefail
+          gradle --no-daemon --console=plain :app:assembleRelease 2>&1 | tee build.log
+          VERSION=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p dist
+          if [ "$SIGNED" = "1" ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/kurir-companion.apk
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk dist/kurir-companion-unsigned.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kurir-companion-${{ env.VERSION }}-${{ github.run_number }}
+          path: dist/
+
+      - name: Publish build output branch
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p out
+          cp build.log dist/kurir-companion.apk out/
+          echo "version=$VERSION run=${{ github.run_number }} sha=${{ github.sha }}" > out/STATUS
+          cd out
+          git init -q
+          git checkout -q -b ci-output
+          git config user.name "MB26"
+          git config user.email "255709241+mb26-dev@users.noreply.github.com"
+          git add -A
+          git commit -qm "build ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-output
+
+      - name: Release new version
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already released"
+            exit 0
+          fi
+          NOTES=.github/release-notes.md
+          [ -f "$NOTES" ] || echo "Kurir Companion $TAG" > "$NOTES"
+          gh release create "$TAG" dist/kurir-companion.apk \
+            --title "Kurir Companion $TAG" --notes-file "$NOTES" --target "${{ github.sha }}" --latest

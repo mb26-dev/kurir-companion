@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kurir Companion</string>
+    <string name="accessibility_desc">Reads the order and tracking screens of the Shopee and Lazada apps on this tablet and sends them to your Home Assistant. It only opens order lists, order details and tracking pages and never presses buttons that confirm, pay, cancel or rate anything.</string>
+</resources>
