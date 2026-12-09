@@ -202,6 +202,74 @@ class ShopAccessibilityService : AccessibilityService() {
         return bmp
     }
 
+    /**
+     * Removes the app's task from the recent apps, which ends its processes on AOSP.
+     * Needed because Android 14+ no longer lets an app end another app's background process,
+     * and a shop app can keep a muted player (and with it an audio wakelock) running for hours.
+     * Ends on the home screen. Returns true when the app's card was found and dismissed.
+     */
+    fun closeFromRecents(pkg: String): Boolean {
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+            return false
+        }
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) return false
+        Thread.sleep(1_500)
+        val card = Wait.poll(4_000) { findRecentsCard(label) }
+        if (card == null) {
+            EventLog.add("Recents: no card for $label (${recentsLabels().take(200)})")
+            home()
+            return false
+        }
+        val close = Regex("(?i)close|dismiss|remove|clear|schlie|entfern|ปิด|ลบ")
+        val target = generateSequence(card) { it.parent }.take(4).firstNotNullOfOrNull { n ->
+            n.actionList.firstOrNull { a -> a.label?.let { close.containsMatchIn(it) } == true }?.let { n to it.id }
+        }
+        var done = target?.let { (n, id) -> n.performAction(id) } ?: false
+        if (!done) {
+            // Fling the card up and out of the screen, as a person would.
+            val b = Nodes.bounds(card)
+            if (!b.isEmpty) {
+                val p = Path()
+                p.moveTo(b.exactCenterX(), b.exactCenterY())
+                p.lineTo(b.exactCenterX(), 0f)
+                done = gesture(p, 220)
+            }
+        }
+        Thread.sleep(1_200)
+        val gone = findRecentsCard(label) == null
+        EventLog.add(if (gone) "Recents: $label closed" else "Recents: $label still listed")
+        home()
+        return gone && done
+    }
+
+    private fun findRecentsCard(label: String): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != launcherPackage()) return null
+        val hits = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 30) return
+            val t = (n.contentDescription ?: n.text)?.toString().orEmpty()
+            if (t.contains(label, ignoreCase = true)) hits.add(n)
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return hits.maxByOrNull { val b = Nodes.bounds(it); b.width() * b.height() }
+    }
+
+    private fun recentsLabels(): String {
+        val root = rootInActiveWindow ?: return "no window"
+        val out = ArrayList<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 30 || out.size > 20) return
+            (n.contentDescription ?: n.text)?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it.take(30)) }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return "${root.packageName}: " + out.joinToString(" | ")
+    }
+
     fun back() = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun home() = performGlobalAction(GLOBAL_ACTION_HOME)

@@ -142,14 +142,14 @@ object SyncRunner {
             res.put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
             EventLog.add("Sync $shop failed: ${e.message}")
         } finally {
-            try {
-                restore(ctx, prev)
-            } catch (_: Exception) {
-            }
             // The shop app may keep a (muted) video or live stream playing in the background.
             // Its audio wakelock then keeps the tablet awake all night - stop it and close the app.
             try {
                 releaseShop(ctx, pkg)
+            } catch (_: Exception) {
+            }
+            try {
+                restore(ctx, prev)
             } catch (_: Exception) {
             }
             lock?.let { if (it.isHeld) it.release() }
@@ -233,9 +233,9 @@ object SyncRunner {
     }
 
     /**
-     * Takes the audio focus for a moment, so the shop app pauses any player it left running,
-     * then ends the shop app's background process. Without this Lazada kept an audio wakelock
-     * for hours after a sync and the tablet never went to sleep.
+     * Takes the audio focus for a moment, so a shop app that honours it pauses its player,
+     * then closes the shop app from the recent apps (ends its processes). Without this Lazada
+     * kept an audio wakelock for hours after a sync and the tablet never went to sleep.
      */
     private fun releaseShop(ctx: Context, pkg: String) {
         val am = ctx.getSystemService(AudioManager::class.java)
@@ -253,9 +253,10 @@ object SyncRunner {
             Thread.sleep(800)
             am.abandonAudioFocusRequest(req)
         }
-        Thread.sleep(1_500)
+        val closed = ShopAccessibilityService.instance?.closeFromRecents(pkg) ?: false
+        // Older Android versions still allow this; on 14+ it only affects our own app.
         ctx.getSystemService(ActivityManager::class.java).killBackgroundProcesses(pkg)
-        EventLog.add("${Prefs.shopOf(pkg)} app closed after sync")
+        EventLog.add("${Prefs.shopOf(pkg)} app ${if (closed) "closed" else "not closed"} after sync")
     }
 
     private fun restore(ctx: Context, prev: String) {
