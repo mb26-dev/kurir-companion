@@ -184,7 +184,7 @@ object Safety {
 object Extract {
     private val trackingRx = Regex(
         "\\b(SPXTH\\d{9,16}[A-Z]?|NJVTH[A-Z0-9]{6,16}|KER(?:TH)?\\d{8,15}|LEX(?:DO|PU|DI|TH)?[A-Z0-9]{8,18}|" +
-            "TH\\d{9,16}[A-Z0-9]{0,3}|[A-Z]{2}\\d{9}TH|JNT[A-Z0-9]{8,16}|BEST[A-Z0-9]{8,16}|CNTH[A-Z0-9]{8,16})\\b"
+            "TH\\d{9,16}[A-Z0-9]{0,3}|TH\\d{5}[A-Z0-9]{7,9}|[A-Z]{2}\\d{9}TH|JNT[A-Z0-9]{8,16}|BEST[A-Z0-9]{8,16}|CNTH[A-Z0-9]{8,16})\\b"
     )
     private val couriers = listOf(
         Regex("(?i)shopee express|\\bSPX\\b") to "Shopee Express",

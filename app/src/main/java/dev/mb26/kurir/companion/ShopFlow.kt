@@ -46,7 +46,7 @@ class ShopFlow(
         /** A line that is only a delivered status label ("Delivered"). */
         val DELIVERED_LABEL = Regex("(?i)^(delivered|parcel delivered|จัดส่งแล้ว)$")
         /** Image file names that Shopee/Lazada expose as node text (not product names). */
-        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)$")
+        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}\\.")
         val STOP_WORDS = setOf(
             "with", "for", "and", "the", "brand", "pcs", "set", "smart", "new", "free", "returns", "days", "qty",
             "total", "item", "items", "order", "shop", "official", "store", "mall", "delivered", "transit", "package",
