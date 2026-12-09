@@ -34,6 +34,11 @@ class ShopFlow(
         val END_OF_LIST = Regex("(?i)you may also like|คุณอาจจะชอบ|recommended for you")
         val QTY = Regex("(?i)\\bx\\s?\\d+\\b|\\bqty\\b")
         val LZ_EVENT = Regex("\\b\\d{1,2} [A-Z][a-z]{2}-\\d{1,2} [A-Z][a-z]{2}\\b")
+        /** Event messages and labels of a Lazada card that are not product names. */
+        val LZ_MESSAGE = Regex(
+            "(?i)will attempt to deliver|handed over to|package delivered|get by \\d|in transit|out for delivery|" +
+                "arrived at|departed|sorting|free returns|warranty|days free"
+        )
         val DELIVERED = Regex(
             "(?i)delivered on|package delivered|parcel (has been )?(successfully )?delivered|order (has been )?delivered|" +
                 "delivered successfully|ส่งพัสดุเรียบร้อยแล้ว|จัดส่งสำเร็จ|ได้รับสินค้าแล้ว"
@@ -259,15 +264,21 @@ class ShopFlow(
             val sig = (if (pkg == Prefs.SHOPEE) context else summary + " || " + context).take(400)
             var label = (if (context.length > summary.length) context else summary).take(1500)
             if (pkg == Prefs.LAZADA) {
-                // Lazada's delivery detail page names no product: pass the product row that follows the event row.
-                val idx = texts.indexOf(t)
-                val product = texts.drop(idx + 1).map { it.text?.toString()?.trim().orEmpty() }
-                    .firstOrNull { it.length >= 15 && !LZ_EVENT.containsMatchIn(it) && !IMAGE_NAME.containsMatchIn(it) }
-                if (product != null) label = "Product: $product | $label"
+                // Lazada's delivery detail page names no product: pass the product rows below the event row.
+                // Texts inside the event row itself (the event message) are never taken as product name.
+                val products = texts.asSequence()
+                    .filter { Nodes.bounds(it).top >= b.bottom && Nodes.bounds(it).top < feedTop }
+                    .map { it.text?.toString()?.trim().orEmpty() }
+                    .takeWhile { !LZ_EVENT.containsMatchIn(it) }
+                    .filter { it.length >= 15 && !IMAGE_NAME.containsMatchIn(it) && !LZ_MESSAGE.containsMatchIn(it) }
+                    .take(8)
+                    .toList()
+                if (products.isNotEmpty()) label = "Product: ${products.joinToString(" / ")} | $label"
             }
             if (wanted.isNotEmpty() && !isWanted(label)) {
                 usedTargets.remove(key)
                 rej("notOpenInHA")
+                EventLog.add("Not open in HA: ${label.take(120)}")
                 continue
             }
             out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary)))

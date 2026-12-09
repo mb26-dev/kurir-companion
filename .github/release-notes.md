@@ -1,9 +1,8 @@
-## Kurir Companion v0.3.3 – only the orders you still wait for
+## Kurir Companion v0.3.4 – Lazada orders are opened again
 
-### Changes
-- **Open only what is still open** – Home Assistant can send `open_items` (product names of the orders you still wait for) with a sync command. The app then opens only the matching orders and leaves delivered ones alone, which makes a sync faster and the tablet free again sooner.
-- **Better delivered detection on Shopee** – orders that show a plain *Delivered* label or a "parcel delivered" message in *To Receive* are skipped.
-- **Lazada product names** – image file names (`O1CN…`) are no longer mistaken for the product name.
+### Fixes
+- **Lazada: the right product name** – the app took the event message of a card ("Flash Express will attempt to deliver your package today") as the product name. With `open_items` set, no order matched, so the app never opened a delivery page and sent no tracking numbers. It now reads the product rows below the event row, also for orders with several products.
+- **Sync log for Home Assistant** – every sync result (`kurir_companion_sync`) now carries `log`, the last 40 lines of the app log, so it is visible in Home Assistant why an order was opened or skipped.
 
 ### Install
 The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.

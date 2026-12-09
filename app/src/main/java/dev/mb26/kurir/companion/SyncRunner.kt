@@ -158,8 +158,9 @@ object SyncRunner {
             lastResult = "$shop $summary"
             val stamp = Time.iso() + " " + summary
             if (pkg == Prefs.SHOPEE) Prefs.lastShopee = stamp else Prefs.lastLazada = stamp
-            Ha.fireEvent("kurir_companion_sync", res)
             EventLog.add("Sync $shop: $summary")
+            res.put("log", EventLog.recent(40))
+            Ha.fireEvent("kurir_companion_sync", res)
             setBusy("")
         }
     }

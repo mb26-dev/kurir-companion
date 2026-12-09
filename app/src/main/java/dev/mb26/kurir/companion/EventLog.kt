@@ -21,6 +21,10 @@ object EventLog {
 
     @Synchronized
     fun text(): String = lines.reversed().joinToString("\n")
+
+    /** The last [n] log lines, oldest first - sent with every sync result so Home Assistant can show why a sync did what it did. */
+    @Synchronized
+    fun recent(n: Int): String = lines.toList().takeLast(n).joinToString("\n")
 }
 
 object Time {
