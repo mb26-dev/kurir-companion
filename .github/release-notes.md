@@ -1,10 +1,11 @@
-## Kurir Companion v0.3.7 – battery fix, part 2
+## Kurir Companion v0.3.8 – only what is still open
 
-### Fixes
-- **Shop app is closed after every sync** – Lazada ignores the audio focus and Android 14+ no longer lets an app end another app's background process, so 0.3.6 was not enough: Lazada kept a muted player and its audio wakelock running and the tablet never slept. The companion now removes the shop app from the recent apps after each sync (this ends its processes), then returns to the home screen and turns the screen off.
-- The sync log shows whether the shop app was closed (`Recents: Lazada closed`).
+### Improvements
+- **Stops reading the list once every open order is found** – the app knows which orders Home Assistant still waits for (`open_items`). As soon as each of them has appeared in the list (still on its way or already delivered), the rest of the list is skipped instead of scrolling through every page.
+- **Opens only those orders** – the cards found while reading the list are remembered with their page. The app opens exactly these cards, starting with the page that is still on screen, and goes back to the list after each order instead of reopening it and scrolling down again. No final pass through the whole list any more.
+- **Log shows what is missing** – open orders that never appear in the list are logged (`Not in the list: …`), so stale entries in Home Assistant are easy to spot.
 
-All changes of 0.3.6 are included.
+All changes of 0.3.7 (shop app is closed after each sync) are included.
 
 ### Install
 The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.

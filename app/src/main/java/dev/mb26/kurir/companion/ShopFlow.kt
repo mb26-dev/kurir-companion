@@ -60,6 +60,8 @@ class ShopFlow(
     }
 
     private var markers: List<String> = emptyList()
+    /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
+    private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
     private val mapIds = ArrayList<String>()
     private var lastMapId: String? = null
@@ -83,24 +85,38 @@ class ShopFlow(
         val first = root() ?: throw SyncError("app window not found")
         markers = LIST_MARKERS.filter { Nodes.hasText(first, it) }
 
-        // Phase 1: read the whole list once, without leaving it.
+        // Phase 1: read the list and note on which page each wanted card is. Stops as soon as every
+        // order Home Assistant still waits for has been seen - the rest of the list is not needed.
         val pages = JSONArray()
+        val planned = LinkedHashMap<String, Int>()
+        val readCards = details && maxOrders > 0
         var lastHash = 0
+        var lastPage = 0
         for (page in 0 until MAX_PAGES) {
             val r = root() ?: break
             val lines = Nodes.lines(r)
             val h = lines.hashCode()
             if (page > 0 && h == lastHash) break
             lastHash = h
+            lastPage = page
             val cut = lines.indexOfFirst { END_OF_LIST.containsMatchIn(it) }
             pages.put((if (cut >= 0) lines.subList(0, cut) else lines).joinToString("\n"))
+            if (readCards || wanted.isNotEmpty()) findCards(r).forEach { planned.putIfAbsent(it.sig, page) }
+            if (wanted.isNotEmpty() && seenWanted.size >= wanted.size) {
+                EventLog.add("All ${wanted.size} open order(s) found by page ${page + 1}, rest of the list skipped")
+                break
+            }
             if (atEnd()) break
             if (!scrollForward()) break
         }
+        if (wanted.isNotEmpty() && seenWanted.size < wanted.size) {
+            val missing = wanted.filterIndexed { i, _ -> i !in seenWanted }
+            EventLog.add("Not in the list: ${missing.joinToString(" / ") { it.take(40) }}")
+        }
 
-        // Phase 2: open every open order and its tracking page.
+        // Phase 2: open only the cards found in phase 1, deepest page first (that page is still on screen).
         val orders = JSONArray()
-        if (details && maxOrders > 0) readOrders(orders)
+        if (readCards && planned.isNotEmpty()) readOrders(orders, planned, lastPage)
 
         val listText = StringBuilder()
         for (i in 0 until pages.length()) {
@@ -246,21 +262,18 @@ class ShopFlow(
             if (RECOMMEND_HINT.containsMatchIn(summary)) { rej("recommend"); continue }
             val parentLines = Nodes.lines(target.parent ?: target, 60)
             val context = (if (parentLines.size <= 35) parentLines else summaryLines).joinToString(" | ")
+            val done: String?
             if (pkg == Prefs.LAZADA) {
                 // Lazada: the event row of a card opens the delivery detail with courier and tracking number.
                 if (!LZ_EVENT.containsMatchIn(summary) || QTY.containsMatchIn(summary)) { rej("lzNoEvent"); continue }
-                if (DELIVERED.containsMatchIn(summary)) { rej("delivered"); continue }
+                done = if (DELIVERED.containsMatchIn(summary)) "delivered" else null
             } else {
                 // Shopee: the product row opens the order with its shipping information.
                 if (!QTY.containsMatchIn(summary) && !QTY.containsMatchIn(context)) { rej("noQty"); continue }
                 if (!ORDER_HINT.containsMatchIn(summary) && !ORDER_HINT.containsMatchIn(context)) { rej("noHint"); continue }
-                if (DELIVERED.containsMatchIn(context)) { rej("delivered"); continue }
                 val cardLines = if (parentLines.size <= 35) parentLines else summaryLines
-                if (cardLines.any { DELIVERED_LABEL.matches(it.trim()) }) { rej("delivered"); continue }
+                done = if (DELIVERED.containsMatchIn(context) || cardLines.any { DELIVERED_LABEL.matches(it.trim()) }) "delivered" else null
             }
-            if (CLOSED.containsMatchIn(context)) { rej("closed"); continue }
-            if (!Safety.isSafe(target)) { rej("unsafe"); continue }
-            usedTargets.add(key)
             val sig = (if (pkg == Prefs.SHOPEE) context else summary + " || " + context).take(400)
             var label = (if (context.length > summary.length) context else summary).take(1500)
             if (pkg == Prefs.LAZADA) {
@@ -275,12 +288,18 @@ class ShopFlow(
                     .toList()
                 if (products.isNotEmpty()) label = "Product: ${products.joinToString(" / ")} | $label"
             }
-            if (wanted.isNotEmpty() && !isWanted(label)) {
-                usedTargets.remove(key)
+            val hits = wantedIdx(label)
+            // A delivered or closed card still counts as found: its order needs no further search.
+            val closed = done ?: if (CLOSED.containsMatchIn(context)) "closed" else null
+            if (closed != null) { seenWanted.addAll(hits); rej(closed); continue }
+            if (!Safety.isSafe(target)) { rej("unsafe"); continue }
+            if (wanted.isNotEmpty() && hits.isEmpty()) {
                 rej("notOpenInHA")
                 EventLog.add("Not open in HA: ${label.take(120)}")
                 continue
             }
+            seenWanted.addAll(hits)
+            usedTargets.add(key)
             out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary)))
         }
         EventLog.add("Cards: ${texts.size} texts, ${out.size} ok, skipped $why")
@@ -292,38 +311,53 @@ class ShopFlow(
      * True when a card names one of the products Home Assistant still waits for: at least two shared words,
      * or one shared model-like word (letters and digits, e.g. GW3000).
      */
-    private fun isWanted(text: String): Boolean {
+    private fun wantedIdx(text: String): Set<Int> {
         val have = tokens(text)
-        return wanted.any { w ->
-            val shared = tokens(w).intersect(have)
+        return wanted.indices.filter { i ->
+            val shared = tokens(wanted[i]).intersect(have)
             shared.size >= 2 || shared.any { t -> t.length >= 4 && t.any(Char::isDigit) && t.any(Char::isLetter) }
-        }
+        }.toSet()
     }
 
-    private fun readOrders(orders: JSONArray) {
-        val processed = HashSet<String>()
+    /**
+     * Opens the cards found in phase 1 and nothing else. Starts with the deepest page, which is still
+     * on screen; after each order it goes back to the list (both apps keep the scroll position), so
+     * cards on the same page need no new scrolling. Only a card that is not on screen any more
+     * reopens the list and scrolls straight to its page.
+     */
+    private fun readOrders(orders: JSONArray, planned: Map<String, Int>, startPage: Int) {
         val seenTracking = HashSet<String>()
-        var attempts = 0
-        while (orders.length() < maxOrders && attempts < maxOrders + 4) {
-            attempts++
-            if (!resetList()) {
-                EventLog.add("Could not return to the order list (markers $markers)")
-                detailsBroken = true
-                return
-            }
+        var onPage = startPage
+        for ((sig, page) in planned.entries.sortedByDescending { it.value }) {
+            if (orders.length() >= maxOrders) break
             var card: Card? = null
-            for (page in 0 until MAX_PAGES) {
-                val r = root() ?: return
-                card = findCards(r).firstOrNull { it.sig !in processed }
-                if (card != null) break
-                if (!scrollForward()) break
+            if (onPage == page && isList(root())) card = root()?.let { r -> findCards(r).firstOrNull { it.sig == sig } }
+            if (card == null) {
+                if (!resetList()) {
+                    EventLog.add("Could not return to the order list (markers $markers)")
+                    detailsBroken = true
+                    return
+                }
+                onPage = 0
+                while (onPage < page && scrollForward()) onPage++
+                card = root()?.let { r -> findCards(r).firstOrNull { it.sig == sig } }
+                if (card == null && scrollForward()) {
+                    onPage++
+                    card = root()?.let { r -> findCards(r).firstOrNull { it.sig == sig } }
+                }
             }
-            val c = card ?: return
-            processed.add(c.sig)
-            val o = openOrder(c) ?: continue
-            val tns = o.optJSONArray("tracking_numbers")
-            val key = if (tns != null && tns.length() > 0) tns.getString(0) else o.optString("detail_text").hashCode().toString()
-            if (seenTracking.add(key)) orders.put(o)
+            if (card == null) {
+                EventLog.add("Card not found again: ${sig.take(80)}")
+                onPage = -1
+                continue
+            }
+            val o = openOrder(card)
+            if (o != null) {
+                val tns = o.optJSONArray("tracking_numbers")
+                val key = if (tns != null && tns.length() > 0) tns.getString(0) else o.optString("detail_text").hashCode().toString()
+                if (seenTracking.add(key)) orders.put(o)
+            }
+            if (!backToList()) onPage = -1
         }
     }
 
