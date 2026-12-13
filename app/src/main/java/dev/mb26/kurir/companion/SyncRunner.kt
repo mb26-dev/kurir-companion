@@ -148,9 +148,15 @@ object SyncRunner {
                 releaseShop(ctx, pkg)
             } catch (_: Exception) {
             }
-            try {
-                restore(ctx, prev)
-            } catch (_: Exception) {
+            // Bring the previous app back only when somebody was looking at the screen. With the screen
+            // off it would just start that app (e.g. a camera app with a live stream) behind the lock screen.
+            if (!screenWasOff) {
+                try {
+                    restore(ctx, prev)
+                } catch (_: Exception) {
+                }
+            } else {
+                ShopAccessibilityService.instance?.home()
             }
             lock?.let { if (it.isHeld) it.release() }
             // The sync switched the screen on - switch it off again so the battery is not drained.
