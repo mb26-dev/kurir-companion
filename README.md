@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.3.9"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.4.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -37,7 +37,7 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 
 ## ✨ Features
 
-- **Order sync** – opens Shopee (*Me → To Receive*) or Lazada (*My Orders*), reads every page, then opens each undelivered order and its tracking page: courier, tracking number, full scan timeline. Pass the products you still wait for (`open_items`) and only those orders are opened.
+- **Order sync** – opens Shopee (*Me → To Receive*) or Lazada (*My Orders*), reads every page, then opens each undelivered order and its tracking page: courier, tracking number, full scan timeline. Pass the products you still wait for (`open_items`) and only those orders are opened. Shops often name a product differently from your own list – add the tracking number you already know (`"Cable Sleeving #TN:TH65019FGMGW6H0"`) and an order that matches no name is found by its tracking number instead (reported with `matched_by_tracking` and `open_item`).
 - **Shop push notifications** – every Shopee and Lazada notification is forwarded to Home Assistant with its full text.
 - **Live courier map (Shopee)** – when the tracking page shows the courier on a map, the app takes a picture of the map and uploads it to Home Assistant, so you can show it on your dashboard.
 - **Screens you open yourself** – order and tracking screens you browse by hand are sent too (optional).
@@ -113,6 +113,7 @@ data:
     force: false              # optional: true = run even while the tablet is in use
     open_items:               # optional: only open orders whose product matches one of these names
       - Misol GW3000 Ethernet Wi-Fi Gateway
+      - "Cable Sleeving #TN:TH65019FGMGW6H0"   # optional " #TN:" + tracking number you already know
 ```
 
 Example schedule – Shopee every hour at :05, Lazada at :35, during the day:

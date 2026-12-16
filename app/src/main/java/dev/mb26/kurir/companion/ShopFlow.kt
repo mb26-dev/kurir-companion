@@ -19,11 +19,22 @@ class ShopFlow(
     private val pkg: String,
     private val details: Boolean,
     private val maxOrders: Int,
-    /** Product names of the orders Home Assistant still waits for; empty = open every undelivered card. */
-    private val wanted: List<String> = emptyList(),
+    /**
+     * Orders Home Assistant still waits for: product name, optionally followed by " #TN:" and the tracking
+     * number Home Assistant already knows. Empty = open every undelivered card.
+     */
+    wantedRaw: List<String> = emptyList(),
 ) {
+    /** Product names of the open orders. */
+    private val wanted: List<String> = wantedRaw.map { it.substringBefore(TN_MARK).trim() }
+    /** Known tracking number per open order ("" when none), same order as [wanted]. */
+    private val wantedTn: List<String> = wantedRaw.map { it.substringAfter(TN_MARK, "").trim().uppercase() }
+
     private companion object {
         const val MAX_PAGES = 6
+        const val TN_MARK = " #TN:"
+        /** At most this many unmatched cards are opened per sync to compare tracking numbers. */
+        const val MAX_PROBES = 8
         val LIST_MARKERS = listOf("My Purchases", "My Orders", "To Pay", "To Ship", "To Receive", "To Review")
         val TRACK_KW = Regex(
             "(?i)shipping information|order tracking|track order|tracking|track package|logistics|delivery information|" +
@@ -60,6 +71,13 @@ class ShopFlow(
     }
 
     private var markers: List<String> = emptyList()
+    /**
+     * Undelivered cards whose product name matches no open order. The shop may name a product quite
+     * differently from Home Assistant (Lazada: "Chicken Intestines Wrapped in Wires" for cable sleeving),
+     * so these are opened when an open order with a known tracking number was not found by name, and kept
+     * only when their delivery detail shows that tracking number.
+     */
+    private val probeSigs = HashSet<String>()
     /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
     private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
@@ -101,7 +119,10 @@ class ShopFlow(
             lastPage = page
             val cut = lines.indexOfFirst { END_OF_LIST.containsMatchIn(it) }
             pages.put((if (cut >= 0) lines.subList(0, cut) else lines).joinToString("\n"))
-            if (readCards || wanted.isNotEmpty()) findCards(r).forEach { planned.putIfAbsent(it.sig, page) }
+            if (readCards || wanted.isNotEmpty()) findCards(r).forEach {
+                planned.putIfAbsent(it.sig, page)
+                if (it.probe) probeSigs.add(it.sig)
+            }
             if (wanted.isNotEmpty() && seenWanted.size >= wanted.size) {
                 EventLog.add("All ${wanted.size} open order(s) found by page ${page + 1}, rest of the list skipped")
                 break
@@ -111,7 +132,16 @@ class ShopFlow(
         }
         if (wanted.isNotEmpty() && seenWanted.size < wanted.size) {
             val missing = wanted.filterIndexed { i, _ -> i !in seenWanted }
-            EventLog.add("Not in the list: ${missing.joinToString(" / ") { it.take(40) }}")
+            EventLog.add("Not in the list by name: ${missing.joinToString(" / ") { it.take(40) }}")
+        }
+        // Cards matched by no name are only worth opening for open orders with a known tracking number
+        // that no card named.
+        val missingTn = missingTracking()
+        if (missingTn.isEmpty()) {
+            probeSigs.forEach { planned.remove(it) }
+            probeSigs.clear()
+        } else if (probeSigs.isNotEmpty()) {
+            EventLog.add("Checking ${probeSigs.size} unmatched card(s) for tracking number(s) ${missingTn.joinToString(", ")}")
         }
 
         // Phase 2: open only the cards found in phase 1, deepest page first (that page is still on screen).
@@ -236,7 +266,13 @@ class ShopFlow(
         val textNode: AccessibilityNodeInfo,
         val summary: String,
         val productRow: Boolean,
+        /** Name matches no open order: opened only to compare its tracking number. */
+        val probe: Boolean = false,
     )
+
+    /** Tracking numbers of open orders that no card has named yet. */
+    private fun missingTracking(): Set<String> =
+        wantedTn.filterIndexed { i, tn -> tn.isNotEmpty() && i !in seenWanted }.toSet()
 
     private fun findCards(r: AccessibilityNodeInfo): List<Card> {
         val screen = Nodes.bounds(r)
@@ -291,9 +327,25 @@ class ShopFlow(
             val hits = wantedIdx(label)
             // A delivered or closed card still counts as found: its order needs no further search.
             val closed = done ?: if (CLOSED.containsMatchIn(context)) "closed" else null
+            val tnKnown = wantedTn.any { it.isNotEmpty() }
+            if (closed == "delivered" && wanted.isNotEmpty() && hits.isEmpty() && tnKnown && Safety.isSafe(target)) {
+                // Delivered under another name? Its tracking number decides (phase 2) - the shop's
+                // delivered state is the one that counts.
+                rej("probeDelivered")
+                usedTargets.add(key)
+                out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary), probe = true))
+                continue
+            }
             if (closed != null) { seenWanted.addAll(hits); rej(closed); continue }
             if (!Safety.isSafe(target)) { rej("unsafe"); continue }
             if (wanted.isNotEmpty() && hits.isEmpty()) {
+                if (tnKnown) {
+                    // Maybe an open order under another name: its tracking number decides (phase 2).
+                    rej("probe")
+                    usedTargets.add(key)
+                    out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary), probe = true))
+                    continue
+                }
                 rej("notOpenInHA")
                 EventLog.add("Not open in HA: ${label.take(120)}")
                 continue
@@ -327,6 +379,7 @@ class ShopFlow(
      */
     private fun readOrders(orders: JSONArray, planned: Map<String, Int>, startPage: Int) {
         val seenTracking = HashSet<String>()
+        var probesOpened = 0
         var onPage = startPage
         for ((sig, page) in planned.entries.sortedByDescending { it.value }) {
             if (orders.length() >= maxOrders) break
@@ -351,11 +404,27 @@ class ShopFlow(
                 onPage = -1
                 continue
             }
+            val probe = sig in probeSigs
+            if (probe && (missingTracking().isEmpty() || probesOpened >= MAX_PROBES)) continue
+            if (probe) probesOpened++
             val o = openOrder(card)
             if (o != null) {
                 val tns = o.optJSONArray("tracking_numbers")
-                val key = if (tns != null && tns.length() > 0) tns.getString(0) else o.optString("detail_text").hashCode().toString()
-                if (seenTracking.add(key)) orders.put(o)
+                val found = (0 until (tns?.length() ?: 0)).map { tns!!.getString(it).uppercase() }
+                var keep = true
+                if (probe) {
+                    val idx = wantedTn.indices.firstOrNull { i -> i !in seenWanted && wantedTn[i].isNotEmpty() && wantedTn[i] in found }
+                    if (idx == null) {
+                        keep = false
+                        EventLog.add("Not open in HA (tracking ${found.joinToString(",").ifEmpty { "none" }}): ${card.summary.take(80)}")
+                    } else {
+                        seenWanted.add(idx)
+                        o.put("matched_by_tracking", wantedTn[idx]).put("open_item", wanted[idx])
+                        EventLog.add("Matched by tracking number ${wantedTn[idx]}: ${wanted[idx].take(40)}")
+                    }
+                }
+                val key = if (found.isNotEmpty()) found[0] else o.optString("detail_text").hashCode().toString()
+                if (keep && seenTracking.add(key)) orders.put(o)
             }
             if (!backToList()) onPage = -1
         }
