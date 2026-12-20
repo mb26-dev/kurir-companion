@@ -1,10 +1,9 @@
-## Kurir Companion v0.4.2 – one pass through the Lazada list
+## Kurir Companion v0.4.3 – cancelled Lazada orders are reported
 
-### Fixes
-- **No more repeated passes through the order list** – delivered cards whose product name matched no open order were opened one by one to compare tracking numbers. With Lazada's new web list every such card meant reopening the list and scrolling down again, so a sync went through the list three times or more. Delivered cards are no longer opened for this; only orders still on the way are checked by tracking number (the delivered state still arrives from the shop's order list and delivery email).
-- **Cancelled and refunded Lazada orders count as found** – they have no event row, so an open entry for a cancelled order used to keep the app searching the whole list. Their product rows are now matched too and logged as "Closed in the shop".
+### New
+- **Cancelled orders are recognised** – when an order that Home Assistant still lists as open shows *Cancelled* or *Refund completed* in the Lazada order list, the app opens it, reads the order number and reports it in `closed_items` (`open_item`, `order_number`, `state`). Home Assistant can then close exactly the entry with that order number – no name guessing, so a reorder of the same product is never touched.
 
-All changes of 0.4.1 (Lazada 8.13 web order list) are included.
+All changes of 0.4.2 (one pass through the Lazada list) are included.
 
 ### Install
 The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.

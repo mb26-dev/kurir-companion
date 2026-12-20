@@ -65,6 +65,10 @@ class ShopFlow(
 
         fun tokens(s: String): Set<String> =
             Regex("[a-z0-9]{3,}").findAll(s.lowercase()).map { it.value }.filter { it !in STOP_WORDS }.toSet()
+        /** Cancelled or refunded (not merely completed). */
+        val CANCELLED = Regex("(?i)\\b(cancelled|canceled|refunded|refund completed|returned)\\b|ยกเลิกแล้ว|คืนเงินแล้ว")
+        /** Lazada order number on the order detail page. */
+        val LZ_ORDER_NO = Regex("\\b(\\d{15,16})\\b")
         val CLOSED = Regex(
             "(?i)\\b(completed|cancelled|canceled|refunded|refund details|cancellation details|returned)\\b|สำเร็จแล้ว|ยกเลิกแล้ว|คืนเงินแล้ว"
         )
@@ -78,6 +82,10 @@ class ShopFlow(
      * only when their delivery detail shows that tracking number.
      */
     private val probeSigs = HashSet<String>()
+    /** Page of the list currently on screen (phase 1). */
+    private var curPage = 0
+    /** Open orders found in a cancelled/refunded Lazada block: wanted index -> (page, product text to tap). */
+    private val closedHits = LinkedHashMap<Int, Pair<Int, String>>()
     /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
     private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
@@ -112,6 +120,7 @@ class ShopFlow(
         var lastPage = 0
         for (page in 0 until MAX_PAGES) {
             val r = root() ?: break
+            curPage = page
             val lines = Nodes.lines(r)
             val h = lines.hashCode()
             if (page > 0 && h == lastHash) break
@@ -148,6 +157,11 @@ class ShopFlow(
         val orders = JSONArray()
         if (readCards && planned.isNotEmpty()) readOrders(orders, planned, lastPage)
 
+        // Phase 3: cancelled Lazada orders that HA still lists as open. The order number on their detail page
+        // tells Home Assistant exactly which entry is cancelled (no name guessing, e.g. after a reorder).
+        val closedItems = JSONArray()
+        if (pkg == Prefs.LAZADA && closedHits.isNotEmpty()) readCancelled(closedItems)
+
         val listText = StringBuilder()
         for (i in 0 until pages.length()) {
             if (i > 0) listText.append("\n--- page ${i + 1} ---\n")
@@ -165,6 +179,7 @@ class ShopFlow(
             .put("couriers", JSONArray(Extract.couriers(all)))
             .put("details_complete", !detailsBroken)
             .put("maps", mapIds.size)
+            .put("closed_items", closedItems)
 
         if (pkg == Prefs.SHOPEE && details) {
             Prefs.rotateMapImages(mapIds).forEach { CompanionService.instance?.deleteImage(it) }
@@ -305,6 +320,13 @@ class ShopFlow(
                     .filter { !IMAGE_NAME.containsMatchIn(it) }
                     .take(8)
                 val hits = wantedIdx(block.joinToString(" "))
+                val anchor = block.firstOrNull {
+                    it.length >= 4 && !CLOSED.containsMatchIn(it) && !it.contains("฿") &&
+                        !LZ_MESSAGE.containsMatchIn(it) && !QTY.containsMatchIn(it)
+                }
+                if (anchor != null && CANCELLED.containsMatchIn(n.text.toString())) {
+                    hits.forEach { closedHits.putIfAbsent(it, curPage to anchor) }
+                }
                 if (hits.isNotEmpty() && seenWanted.addAll(hits)) {
                     EventLog.add("Closed in the shop (${n.text.toString().take(20)}): ${hits.joinToString(" / ") { wanted[it].take(40) }}")
                 }
@@ -450,6 +472,36 @@ class ShopFlow(
                 if (keep && seenTracking.add(key)) orders.put(o)
             }
             if (!backToList()) onPage = -1
+        }
+    }
+
+    private fun readCancelled(out: JSONArray) {
+        for ((idx, pa) in closedHits.entries.take(3)) {
+            val (page, anchor) = pa
+            if (!resetList()) return
+            var p = 0
+            while (p < page && scrollForward()) p++
+            fun findAnchor() = Nodes.find(root()) { it.isVisibleToUser && it.text?.toString()?.trim() == anchor }
+            var node = findAnchor()
+            if (node == null && scrollForward()) node = findAnchor()
+            if (node == null) { EventLog.add("Cancelled order not found again: ${anchor.take(40)}"); continue }
+            val before = hashNow()
+            if (!a.tapCenter(node)) continue
+            if (!Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }) {
+                EventLog.add("Cancelled order did not open: ${anchor.take(40)}")
+                continue
+            }
+            settle(6000)
+            var lines = Nodes.lines(root())
+            if (LZ_ORDER_NO.find(lines.joinToString(" ")) == null && scrollForward()) lines = lines + Nodes.lines(root())
+            val text = lines.joinToString(" ")
+            val orderNo = LZ_ORDER_NO.find(text)?.groupValues?.get(1)
+            val state = if (CANCELLED.containsMatchIn(text)) "Cancelled" else ""
+            EventLog.add("Cancelled order ${orderNo ?: "(no order number)"} ${state.ifEmpty { "(state not shown)" }}: ${wanted[idx].take(40)}")
+            if (orderNo != null && state.isNotEmpty()) {
+                out.put(JSONObject().put("open_item", wanted[idx]).put("order_number", orderNo).put("state", state))
+            }
+            backToList()
         }
     }
 
