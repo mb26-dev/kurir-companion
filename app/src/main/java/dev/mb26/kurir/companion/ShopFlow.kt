@@ -24,6 +24,8 @@ class ShopFlow(
      * number Home Assistant already knows. Empty = open every undelivered card.
      */
     wantedRaw: List<String> = emptyList(),
+    /** Shopee list tab to read: "To Receive" (shipped orders) or "To Ship" (paid, not handed over yet). */
+    private val shopeeTab: String = "To Receive",
 ) {
     /** Product names of the open orders. */
     private val wanted: List<String> = wantedRaw.map { it.substringBefore(TN_MARK).substringBefore(ON_MARK).trim() }
@@ -213,9 +215,9 @@ class ShopFlow(
         }
         if (me == null) throw SyncError("Shopee: 'Me' tab not found")
         click(me)
-        val receive = Wait.poll(12_000) { Nodes.findText(root(), "To Receive") }
-            ?: throw SyncError("Shopee: 'To Receive' not found")
-        click(receive)
+        val tab = Wait.poll(12_000) { Nodes.findText(root(), shopeeTab) }
+            ?: throw SyncError("Shopee: '$shopeeTab' not found")
+        click(tab)
         if (!Wait.cond(12_000) { Nodes.hasText(root(), "My Purchases") }) {
             throw SyncError("Shopee: 'My Purchases' did not open")
         }
@@ -278,7 +280,7 @@ class ShopFlow(
 
     /**
      * Back to the top of the order list: both apps keep their scroll position per tab, so the list
-     * is opened again from scratch (Shopee: Me > To Receive, Lazada: order URL).
+     * is opened again from scratch (Shopee: Me > its tab, Lazada: order URL).
      */
     private fun resetList(): Boolean = try {
         open()
@@ -529,6 +531,7 @@ class ShopFlow(
         val o = JSONObject()
             .put("list_entry", card.summary)
             .put("detail_text", detailLines.joinToString("\n").take(5000))
+        if (pkg == Prefs.SHOPEE) o.put("list_tab", shopeeTab)
         lastMapId = null
         var tracking = openTracking()
         if (tracking == null && pkg == Prefs.LAZADA) tracking = detailLines.joinToString("\n")

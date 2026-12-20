@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -136,7 +137,20 @@ object SyncRunner {
             prev = a.lastAppPackage
             lock = wake(ctx)
             if (wanted.isNotEmpty()) EventLog.add("Sync $shop: ${wanted.size} open order(s) from Home Assistant")
-            ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted).run(res)
+            // A full sync (no open orders sent) also reads Shopee's "To Ship" list: new orders wait there
+            // until the seller hands them over, and Shopee sends no mail for most of them.
+            if (pkg == Prefs.SHOPEE && wanted.isEmpty()) {
+                val ship = JSONObject()
+                try {
+                    ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, "To Ship").run(ship)
+                } catch (e: SyncError) {
+                    EventLog.add("Sync $shop: 'To Ship' not read: ${e.message}")
+                }
+                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted).run(res)
+                mergeLists(res, ship)
+            } else {
+                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted).run(res)
+            }
             res.put("ok", true)
         } catch (e: Throwable) {
             res.put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
@@ -180,6 +194,18 @@ object SyncRunner {
             Ha.fireEvent("kurir_companion_sync", res)
             setBusy("")
         }
+    }
+
+    /** Adds the orders and list text of a second list tab to the result of the first. */
+    private fun mergeLists(res: JSONObject, extra: JSONObject) {
+        val orders = res.optJSONArray("orders") ?: JSONArray().also { res.put("orders", it) }
+        extra.optJSONArray("orders")?.let { for (i in 0 until it.length()) orders.put(it.get(i)) }
+        val text = extra.optString("list_text")
+        if (text.isNotEmpty()) res.put("list_text", (res.optString("list_text") + "\n--- To Ship ---\n" + text).take(16000))
+        res.put("pages", res.optInt("pages") + extra.optInt("pages"))
+        val tns = LinkedHashSet<String>()
+        for (src in listOf(res, extra)) src.optJSONArray("tracking_numbers")?.let { for (i in 0 until it.length()) tns.add(it.getString(i)) }
+        res.put("tracking_numbers", JSONArray(tns.toList()))
     }
 
     private fun runDump(ctx: Context, rid: String, open: String) {

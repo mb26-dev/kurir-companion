@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.5.0"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.6.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -37,7 +37,7 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 
 ## ✨ Features
 
-- **Order sync** – opens Shopee (*Me → To Receive*) or Lazada (*My Orders*), reads every page, then opens each undelivered order and its tracking page: courier, tracking number, full scan timeline. Pass the products you still wait for (`open_items`) and only those orders are opened. Shops often name a product differently from your own list – add the tracking number you already know (`"Cable Sleeving #TN:TH65019FGMGW6H0"`) and an order that matches no name is found by its tracking number instead (reported with `matched_by_tracking` and `open_item`). Open orders that Lazada shows as cancelled or refunded are reported in `closed_items` with their order number.
+- **Order sync** – opens Shopee (*Me → To Receive*; a full sync without `open_items` also reads *To Ship*, where new orders wait) or Lazada (*My Orders*), reads every page, then opens each undelivered order and its tracking page: courier, tracking number, full scan timeline. Pass the products you still wait for (`open_items`) and only those orders are opened. Shops often name a product differently from your own list – add the tracking number you already know (`"Cable Sleeving #TN:TH65019FGMGW6H0"`) and an order that matches no name is found by its tracking number instead (reported with `matched_by_tracking` and `open_item`). Open orders that Lazada shows as cancelled or refunded are reported in `closed_items` with their order number.
 - **Shop push notifications** – every Shopee and Lazada notification is forwarded to Home Assistant with its full text.
 - **Live courier map (Shopee)** – when the tracking page shows the courier on a map, the app takes a picture of the map and uploads it to Home Assistant, so you can show it on your dashboard.
 - **Screens you open yourself** – order and tracking screens you browse by hand are sent too (optional).
@@ -58,7 +58,7 @@ Shopee / Lazada app ──► Kurir Companion (Android) ──► Home Assistant
                                                         └─ shop pushes ──► Kurir updates the order and asks for a sync
 ```
 
-With Kurir 1.0 or newer nothing has to be built around the app: Kurir asks the app for a sync every hour (07:00–22:00) when it still waits for orders of that shop, and once after a shop push. It sends its open orders along (`name #ON:<order number> #TN:<tracking number>`), reads the delivery pages the app returns and keeps tracking the parcels with the courier – also when the tablet is busy or switched off.
+With Kurir 1.0 or newer nothing has to be built around the app: Kurir asks the app for a sync every hour (07:00–22:00) when it still waits for orders of that shop, and once after a shop push. Five times a day, and after a push about an order it does not know yet, it asks for a full sync without open orders, so new orders are found too. It sends its open orders along (`name #ON:<order number> #TN:<tracking number>`), reads the delivery pages the app returns and keeps tracking the parcels with the courier – also when the tablet is busy or switched off.
 
 ## 📋 Requirements
 

@@ -1,11 +1,12 @@
-## Kurir Companion v0.5.0 – ready for Kurir 1.0
+## Kurir Companion v0.6.0 – new Shopee orders
 
 ### ✨ New
-- **Order numbers** – when an order page shows its order number (Lazada *Order No.*, Shopee *Order ID*), the app sends it with the order, so Kurir 1.0 can match the order by number.
-- **Open orders with order numbers** – open items may now carry ` #ON:<order number>` in front of ` #TN:`; the app strips it before comparing product names.
+- **"To Ship" list (Shopee)** – a full sync (no `open_items` sent) now reads Shopee's *To Ship* list as well as *To Receive*. New orders wait there until the seller hands them over, and Shopee sends no mail for most of them, so this is how Kurir finds them.
+  - Each order from that list carries `list_tab: "To Ship"`.
+  - Syncs with `open_items` stay as short as before and only read *To Receive*.
 
-### 🔗 Kurir 1.0
-Kurir 1.0 asks the app for syncs by itself and reads the delivery pages it returns. No automations are needed around the app any more.
+### 🔗 Kurir 1.0.0b9
+Kurir asks for a full sync five times a day and after a shop push about an order it does not know yet.
 
 ### 📥 Update
 Open the app → **Check for update** → **Install**. If Google Play Protect warns about the app, choose **More details → Install anyway**.
