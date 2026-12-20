@@ -1,9 +1,11 @@
-## Kurir Companion v0.4.3 – cancelled Lazada orders are reported
+## Kurir Companion v0.5.0 – ready for Kurir 1.0
 
-### New
-- **Cancelled orders are recognised** – when an order that Home Assistant still lists as open shows *Cancelled* or *Refund completed* in the Lazada order list, the app opens it, reads the order number and reports it in `closed_items` (`open_item`, `order_number`, `state`). Home Assistant can then close exactly the entry with that order number – no name guessing, so a reorder of the same product is never touched.
+### ✨ New
+- **Order numbers** – when an order page shows its order number (Lazada *Order No.*, Shopee *Order ID*), the app sends it with the order, so Kurir 1.0 can match the order by number.
+- **Open orders with order numbers** – open items may now carry ` #ON:<order number>` in front of ` #TN:`; the app strips it before comparing product names.
 
-All changes of 0.4.2 (one pass through the Lazada list) are included.
+### 🔗 Kurir 1.0
+Kurir 1.0 asks the app for syncs by itself and reads the delivery pages it returns. No automations are needed around the app any more.
 
-### Install
-The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.
+### 📥 Update
+Open the app → **Check for update** → **Install**. If Google Play Protect warns about the app, choose **More details → Install anyway**.

@@ -26,13 +26,19 @@ class ShopFlow(
     wantedRaw: List<String> = emptyList(),
 ) {
     /** Product names of the open orders. */
-    private val wanted: List<String> = wantedRaw.map { it.substringBefore(TN_MARK).trim() }
+    private val wanted: List<String> = wantedRaw.map { it.substringBefore(TN_MARK).substringBefore(ON_MARK).trim() }
     /** Known tracking number per open order ("" when none), same order as [wanted]. */
     private val wantedTn: List<String> = wantedRaw.map { it.substringAfter(TN_MARK, "").trim().uppercase() }
 
     private companion object {
         const val MAX_PAGES = 6
         const val TN_MARK = " #TN:"
+        /** Since 0.5.0 Home Assistant also sends the order number: "name #ON:<order number> #TN:<tracking number>". */
+        const val ON_MARK = " #ON:"
+        /** An order number with its label, as order detail pages show it (Lazada "Order No.", Shopee "Order ID"). */
+        val ORDER_NO_LABELED = Regex(
+            "(?i)(?:order\\s*(?:no\\.?|number|id)|หมายเลขคำสั่งซื้อ|เลขที่คำสั่งซื้อ)\\s*[:#]?\\s*(#?[0-9A-Z]{14,20})"
+        )
         /** At most this many unmatched cards are opened per sync to compare tracking numbers. */
         const val MAX_PROBES = 8
         val LIST_MARKERS = listOf("My Purchases", "My Orders", "To Pay", "To Ship", "To Receive", "To Review")
@@ -530,6 +536,7 @@ class ShopFlow(
         val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
         o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
             .put("couriers", JSONArray(Extract.couriers(all)))
+        ORDER_NO_LABELED.find(all)?.groupValues?.get(1)?.let { o.put("order_number", it) }
         lastMapId?.let {
             o.put("map_image_id", it).put("map_url", "/api/image/serve/$it/original")
         }

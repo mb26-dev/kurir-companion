@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.4.3"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.5.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -54,11 +54,11 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 ```
 Shopee / Lazada app ──► Kurir Companion (Android) ──► Home Assistant events
                                                         │
-                                                        ├─ tracking number ──► kurir.add_parcel / add_from_text ──► Kurir follows the courier
-                                                        └─ status, latest scan, courier map ──► your order to-do lists and dashboard
+                                                        ├─ delivery page texts ──► Kurir reads status and timeline
+                                                        └─ shop pushes ──► Kurir updates the order and asks for a sync
 ```
 
-Kurir Companion finds the tracking numbers, Kurir keeps tracking them with the courier every hour – also when the tablet is busy or switched off.
+With Kurir 1.0 or newer nothing has to be built around the app: Kurir asks the app for a sync every hour (07:00–22:00) when it still waits for orders of that shop, and once after a shop push. It sends its open orders along (`name #ON:<order number> #TN:<tracking number>`), reads the delivery pages the app returns and keeps tracking the parcels with the courier – also when the tablet is busy or switched off.
 
 ## 📋 Requirements
 
@@ -114,9 +114,10 @@ data:
     open_items:               # optional: only open orders whose product matches one of these names
       - Misol GW3000 Ethernet Wi-Fi Gateway
       - "Cable Sleeving #TN:TH65019FGMGW6H0"   # optional " #TN:" + tracking number you already know
+      - "Fuse 5x20 #ON:1143394774896610 #TN:TH65019G0QHE2H0"   # optional " #ON:" + order number (sent by Kurir 1.0)
 ```
 
-Example schedule – Shopee every hour at :05, Lazada at :35, during the day:
+Without Kurir 1.0 you can schedule syncs yourself, for example Shopee every hour at :05 and Lazada at :35, during the day:
 
 ```yaml
 alias: Kurir Companion schedule
