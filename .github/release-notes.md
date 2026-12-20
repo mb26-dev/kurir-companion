@@ -1,10 +1,10 @@
-## Kurir Companion v0.4.1 – works with the new Lazada order list
+## Kurir Companion v0.4.2 – one pass through the Lazada list
 
 ### Fixes
-- **Lazada sync works again with Lazada 8.13** – Lazada now shows *My Orders* as a web page. Its order rows are no longer clickable elements and the "Total" rows are often below the first screen, so every sync ended with *order list did not load* or found no orders. The app now recognises the list by its order rows and tabs, opens an order with a tap on its event row, and reads the delivery detail (courier, tracking number, full timeline) as the tracking page.
-- When the Lazada list does not load, the log now shows what was on the screen.
+- **No more repeated passes through the order list** – delivered cards whose product name matched no open order were opened one by one to compare tracking numbers. With Lazada's new web list every such card meant reopening the list and scrolling down again, so a sync went through the list three times or more. Delivered cards are no longer opened for this; only orders still on the way are checked by tracking number (the delivered state still arrives from the shop's order list and delivery email).
+- **Cancelled and refunded Lazada orders count as found** – they have no event row, so an open entry for a cancelled order used to keep the app searching the whole list. Their product rows are now matched too and logged as "Closed in the shop".
 
-All changes of 0.4.0 (orders found by tracking number) are included.
+All changes of 0.4.1 (Lazada 8.13 web order list) are included.
 
 ### Install
 The app offers the update itself (notification and *App update → Install*). Or download `kurir-companion.apk` below and install it over the old version.

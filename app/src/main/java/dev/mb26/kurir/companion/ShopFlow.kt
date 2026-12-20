@@ -294,6 +294,22 @@ class ShopFlow(
         val why = HashMap<String, Int>()
         val feedTop = endTop(r) ?: Int.MAX_VALUE
         fun rej(k: String) { why[k] = (why[k] ?: 0) + 1 }
+        if (pkg == Prefs.LAZADA && wanted.isNotEmpty()) {
+            // Cancelled / refunded Lazada orders have no event row, so they never become cards. Their product
+            // rows still count as "found", otherwise one closed order keeps the whole list being searched.
+            val visible = Nodes.all(r, 400) { n -> n.isVisibleToUser && !(n.text?.toString().isNullOrBlank()) }
+            visible.forEachIndexed { i, n ->
+                if (!CLOSED.containsMatchIn(n.text.toString())) return@forEachIndexed
+                val block = visible.drop(i + 1).map { it.text.toString().trim() }
+                    .takeWhile { !it.startsWith("Total") && !LZ_EVENT.containsMatchIn(it) }
+                    .filter { !IMAGE_NAME.containsMatchIn(it) }
+                    .take(8)
+                val hits = wantedIdx(block.joinToString(" "))
+                if (hits.isNotEmpty() && seenWanted.addAll(hits)) {
+                    EventLog.add("Closed in the shop (${n.text.toString().take(20)}): ${hits.joinToString(" / ") { wanted[it].take(40) }}")
+                }
+            }
+        }
         for (t in texts) {
             if (Nodes.bounds(t).top >= feedTop) { rej("feed"); continue }
             var target = Nodes.clickableAncestor(t, 6)
@@ -343,14 +359,6 @@ class ShopFlow(
             // A delivered or closed card still counts as found: its order needs no further search.
             val closed = done ?: if (CLOSED.containsMatchIn(context)) "closed" else null
             val tnKnown = wantedTn.any { it.isNotEmpty() }
-            if (closed == "delivered" && wanted.isNotEmpty() && hits.isEmpty() && tnKnown && Safety.isSafe(target)) {
-                // Delivered under another name? Its tracking number decides (phase 2) - the shop's
-                // delivered state is the one that counts.
-                rej("probeDelivered")
-                usedTargets.add(key)
-                out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary), probe = true))
-                continue
-            }
             if (closed != null) { seenWanted.addAll(hits); rej(closed); continue }
             if (!Safety.isSafe(target)) { rej("unsafe"); continue }
             if (wanted.isNotEmpty() && hits.isEmpty()) {
