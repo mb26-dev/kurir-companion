@@ -206,7 +206,15 @@ class ShopFlow(
             .setPackage(pkg)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         a.startActivity(i)
-        if (!Wait.cond(25_000, 600) { Nodes.lines(root()).any { it.contains("Total") } }) {
+        // Since Lazada 8.13 (12/2026) the order list is a web page: its "Total" rows are often below the
+        // first screen, so the list counts as loaded once the "My Orders" page shows an order row or its tabs.
+        val loaded = Wait.cond(30_000, 600) {
+            val l = Nodes.lines(root())
+            l.any { it.contains("Total") || LZ_EVENT.containsMatchIn(it) } ||
+                (l.contains("My Orders") && l.any { it.equals("To receive", true) })
+        }
+        if (!loaded) {
+            EventLog.add("Lazada screen: ${Nodes.lines(root()).take(25).joinToString(" | ") { it.take(40) }}")
             throw SyncError("Lazada: order list did not load")
         }
         Thread.sleep(1500)
@@ -288,8 +296,15 @@ class ShopFlow(
         fun rej(k: String) { why[k] = (why[k] ?: 0) + 1 }
         for (t in texts) {
             if (Nodes.bounds(t).top >= feedTop) { rej("feed"); continue }
-            val target = Nodes.clickableAncestor(t, 6) ?: run { rej("noClick"); null } ?: continue
+            var target = Nodes.clickableAncestor(t, 6)
+            if (pkg == Prefs.LAZADA && (target == null || Nodes.bounds(target).height() > screen.height() * 0.7)) {
+                // Lazada 8.13+ renders the order list as a web page whose rows are not clickable nodes:
+                // the event row itself is the target and is opened with a tap.
+                target = t
+            }
+            if (target == null) { rej("noClick"); continue }
             val b = Nodes.bounds(target)
+            if (b.isEmpty) { rej("offscreen"); continue }
             val key = b.flattenToString()
             if (key in usedTargets) { rej("dup"); continue }
             if (b.height() > screen.height() * 0.7) { rej("big"); continue }
@@ -432,18 +447,25 @@ class ShopFlow(
 
     private fun openOrder(card: Card): JSONObject? {
         val before = hashNow()
-        var clicked = card.target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        // Web page rows (Lazada 8.13+) are not clickable nodes: a tap on the row opens them.
+        var clicked = if (card.target.isClickable) card.target.performAction(AccessibilityNodeInfo.ACTION_CLICK) else false
         if (!clicked) clicked = a.tapCenter(card.textNode)
-        if (!clicked) return null
-        val moved = Wait.cond(8000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }
-        if (!moved) return null
+        if (!clicked) { EventLog.add("Could not open: ${card.summary.take(60)}"); return null }
+        val moved = Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }
+        if (!moved) { EventLog.add("Order did not open: ${card.summary.take(60)}"); return null }
         settle(6000)
-        val detailLines = Nodes.lines(root())
+        var detailLines = Nodes.lines(root())
+        if (pkg == Prefs.LAZADA) {
+            // The Lazada delivery detail is the tracking page itself; its timeline continues below the first screen.
+            val more = if (scrollForward()) Nodes.lines(root()) else emptyList()
+            detailLines = (detailLines + more.filter { it !in detailLines })
+        }
         val o = JSONObject()
             .put("list_entry", card.summary)
             .put("detail_text", detailLines.joinToString("\n").take(5000))
         lastMapId = null
-        val tracking = openTracking()
+        var tracking = openTracking()
+        if (tracking == null && pkg == Prefs.LAZADA) tracking = detailLines.joinToString("\n")
         if (tracking != null) o.put("tracking_text", tracking.take(5000))
         val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
         o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
