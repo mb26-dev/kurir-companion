@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.6.0"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.6.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -42,7 +42,7 @@ Shopee and Lazada show the courier, the tracking number and every scan only **in
 - **Live courier map (Shopee)** – when the tracking page shows the courier on a map, the app takes a picture of the map and uploads it to Home Assistant, so you can show it on your dashboard.
 - **Screens you open yourself** – order and tracking screens you browse by hand are sent too (optional).
 - **Runs permanently** – foreground service, starts on boot and after updates, queues events while Home Assistant is offline and delivers them later.
-- **Battery friendly** – on battery the tablet sleeps normally; Wi-Fi low-latency and CPU locks are only held on the charger (optional) and during a sync.
+- **Battery friendly** – below 30 % battery (not charging) scheduled syncs are skipped; on battery the tablet sleeps normally; Wi-Fi low-latency and CPU locks are only held on the charger (optional) and during a sync.
 - **Doesn't get in your way** – a scheduled sync waits while you are using the tablet (screen on) and switches the screen off again when it is done.
 - **Controlled from Home Assistant** – start a sync from an automation, get a status sensor back.
 - **Safe by design** – it only opens lists, orders and tracking pages. Buttons that confirm, pay, cancel, return, refund, rate, chat or copy are never pressed (English and Thai labels).

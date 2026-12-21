@@ -1,12 +1,9 @@
-## Kurir Companion v0.6.0 – new Shopee orders
+## Kurir Companion v0.6.1 – battery
 
-### ✨ New
-- **"To Ship" list (Shopee)** – a full sync (no `open_items` sent) now reads Shopee's *To Ship* list as well as *To Receive*. New orders wait there until the seller hands them over, and Shopee sends no mail for most of them, so this is how Kurir finds them.
-  - Each order from that list carries `list_tab: "To Ship"`.
-  - Syncs with `open_items` stay as short as before and only read *To Receive*.
-
-### 🔗 Kurir 1.0.0b9
-Kurir asks for a full sync five times a day and after a shop push about an order it does not know yet.
+### 🐛 Fixes
+- **No syncs on a low battery** – below 30 % and not on the charger, scheduled syncs are skipped (reported to Home Assistant as `skipped`, `battery low`). A sync you start with `force: true` still runs.
+- **Screen off after back-to-back syncs** – when a Shopee sync followed a Lazada sync right away, the screen that was still going off counted as "in use". The second sync then left the screen on. A screen that is going off after the app's own lock now counts as off.
+- **Shop app still playing** – after closing the shop app the app checks whether audio is still playing, closes the shop app once more and reports `audio_after_sync` to Home Assistant when it keeps playing.
 
 ### 📥 Update
 Open the app → **Check for update** → **Install**. If Google Play Protect warns about the app, choose **More details → Install anyway**.

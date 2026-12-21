@@ -7,6 +7,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import org.json.JSONArray
@@ -25,11 +26,16 @@ object SyncRunner {
     /** Longest wait for the tablet to become idle before a scheduled sync is skipped. */
     private const val MAX_WAIT_MS = 45 * 60 * 1000L
     private const val POLL_MS = 20_000L
+    /** Below this battery level (and not charging) scheduled syncs are skipped, so the tablet never runs empty. */
+    private const val MIN_BATTERY = 30
+    /** A screen that is still on this soon after our own lock is still going off: treat it as off. */
+    private const val LOCK_SETTLE_MS = 30_000L
 
     @Volatile var current = ""
         private set
     @Volatile var lastResult = ""
         private set
+    @Volatile private var lockedAt = 0L
 
     /**
      * Queues a sync. [force] runs it even while the tablet is in use (the buttons in the app do that).
@@ -73,7 +79,9 @@ object SyncRunner {
     }
 
     /** True while the screen is on - somebody uses the tablet, or a sync just left it on. */
-    private fun inUse(ctx: Context): Boolean = ctx.getSystemService(PowerManager::class.java).isInteractive
+    private fun inUse(ctx: Context): Boolean =
+        ctx.getSystemService(PowerManager::class.java).isInteractive &&
+            System.currentTimeMillis() - lockedAt > LOCK_SETTLE_MS
 
     /** Waits until the tablet is idle. Returns false when it stayed in use for [MAX_WAIT_MS]. */
     private fun waitUntilIdle(ctx: Context, shop: String): Boolean {
@@ -105,6 +113,20 @@ object SyncRunner {
         // Keeps the CPU running for this sync only, including the wait for an idle tablet.
         val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + 10 * 60 * 1000L)
         try {
+            val bm = ctx.getSystemService(BatteryManager::class.java)
+            val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (!force && !bm.isCharging && level in 0 until MIN_BATTERY) {
+                val msg = "skipped: battery $level %"
+                lastResult = "$shop $msg"
+                EventLog.add("Sync $shop $msg")
+                Ha.fireEvent(
+                    "kurir_companion_sync",
+                    JSONObject().put("shop", shop).put("request_id", rid).put("ok", false)
+                        .put("skipped", true).put("error", "battery low").put("finished", Time.iso())
+                )
+                setBusy("")
+                return
+            }
             if (!force && !waitUntilIdle(ctx, shop)) {
                 val msg = "skipped: tablet in use"
                 lastResult = "$shop $msg"
@@ -160,6 +182,16 @@ object SyncRunner {
             // Its audio wakelock then keeps the tablet awake all night - stop it and close the app.
             try {
                 releaseShop(ctx, pkg)
+                // A shop app that still plays (video, live stream) keeps the tablet awake all night.
+                val am = ctx.getSystemService(AudioManager::class.java)
+                if (am.isMusicActive) {
+                    Thread.sleep(1_500)
+                    if (am.isMusicActive) releaseShop(ctx, pkg)
+                    if (am.isMusicActive) {
+                        res.put("audio_after_sync", true)
+                        EventLog.add("Sync $shop: audio still playing after closing the app")
+                    }
+                }
             } catch (_: Exception) {
             }
             // Bring the previous app back only when somebody was looking at the screen. With the screen
@@ -178,6 +210,7 @@ object SyncRunner {
                 try {
                     Thread.sleep(1_500)
                     ShopAccessibilityService.instance?.lockScreen()
+                    lockedAt = System.currentTimeMillis()
                 } catch (_: Exception) {
                 }
             }
