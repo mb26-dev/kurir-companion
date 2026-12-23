@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <a href="https://github.com/mb26-dev/ha-kurir"><img src="https://img.shields.io/badge/works%20with-Kurir-03a9f4" alt="Works with Kurir"></a>
-  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.6.1"></a>
+  <a href="https://github.com/mb26-dev/kurir-companion/releases"><img src="https://raw.githubusercontent.com/mb26-dev/kurir-companion/main/.github/badge-release.svg" alt="Release v0.6.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <a href="https://ko-fi.com/mb26dev"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -97,7 +97,7 @@ adb shell settings put secure accessibility_enabled 1
 
 ### Status sensor
 
-`sensor.kurir_companion_<device>` – `online`, `syncing` or `needs accessibility`, with attributes for the connection, permissions, battery, queue and the last Shopee and Lazada sync.
+`sensor.kurir_companion_<device>` – `online`, `syncing` or `needs accessibility`, with attributes for the connection, permissions, battery, queue and the last Shopee and Lazada sync. `screen_on` lists the last 12 times the screen turned on, whether a Kurir sync caused it and which app came to the front.
 
 ### Start a sync
 
@@ -108,7 +108,7 @@ action: event.fire
 data:
   event_type: kurir_companion_command
   event_data:
-    command: sync_shopee      # sync_shopee | sync_lazada | sync_all | ping | dump_screen
+    command: sync_shopee      # sync_shopee | sync_lazada | sync_all | ping | dump_screen | log
     device: pad_6             # optional: only this device
     force: false              # optional: true = run even while the tablet is in use
     open_items:               # optional: only open orders whose product matches one of these names

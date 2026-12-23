@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
@@ -51,6 +52,31 @@ class CompanionService : Service(), HaSocket.Listener {
         }
     }
 
+    /** Every screen-on with the app in front and whether a Kurir sync caused it: shows who wakes the tablet. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val busy = SyncRunner.current
+            val at = Time.iso()
+            // The app that comes to the front a moment later is the one that switched the screen on.
+            handler.postDelayed({ recordScreenOn(at, busy) }, 3_000)
+        }
+    }
+
+    private fun recordScreenOn(at: String, busyAtWake: String) {
+        run {
+            val busy = busyAtWake.ifEmpty { SyncRunner.current }
+            val front = ShopAccessibilityService.instance?.lastAppPackage ?: ""
+            val cause = if (busy.isNotEmpty()) "kurir sync $busy" else "not kurir"
+            val line = "$at $cause, front: ${front.ifEmpty { "?" }}"
+            synchronized(screenOns) {
+                screenOns.addLast(line)
+                while (screenOns.size > 30) screenOns.removeFirst()
+            }
+            EventLog.add("Screen on ($cause, front: ${front.ifEmpty { "?" }})")
+        }
+    }
+    private val screenOns = ArrayDeque<String>()
+
     private fun isCharging(): Boolean {
         val bm = getSystemService(BatteryManager::class.java)
         return bm.isCharging
@@ -79,6 +105,12 @@ class CompanionService : Service(), HaSocket.Listener {
         } else {
             registerReceiver(powerReceiver, powerFilter)
         }
+        val screenFilter = IntentFilter(Intent.ACTION_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenReceiver, screenFilter)
+        }
         applyLocks()
         socket = HaSocket(this)
         socket.start()
@@ -93,6 +125,7 @@ class CompanionService : Service(), HaSocket.Listener {
         socket.stop()
         try {
             unregisterReceiver(powerReceiver)
+            unregisterReceiver(screenReceiver)
         } catch (_: Exception) {
         }
         releaseLocks()
@@ -192,6 +225,10 @@ class CompanionService : Service(), HaSocket.Listener {
                 publishStatus()
                 Ha.fireEvent("kurir_companion_pong", JSONObject().put("request_id", rid))
             }
+            "log" -> Ha.fireEvent(
+                "kurir_companion_log",
+                JSONObject().put("request_id", rid).put("log", EventLog.recent(80))
+            )
             else -> EventLog.add("Unknown command: $cmd")
         }
     }
@@ -221,6 +258,7 @@ class CompanionService : Service(), HaSocket.Listener {
             .put("uptime_min", (System.currentTimeMillis() - startedAt) / 60_000)
             .put("latest_version", Updater.latest)
             .put("update_available", Updater.available)
+            .put("screen_on", JSONArray(synchronized(screenOns) { screenOns.toList().takeLast(12).reversed() }))
         val state = when {
             busy.isNotEmpty() -> "syncing"
             !acc -> "needs accessibility"
