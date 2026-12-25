@@ -33,12 +33,13 @@ class ShopFlow(
     private val wantedTn: List<String> = wantedRaw.map { it.substringAfter(TN_MARK, "").trim().uppercase() }
 
     /** Order numbers Home Assistant waits for. */
-    private val wantedOn: Set<String> = wantedRaw
+    private val wantedOnList: List<String> = wantedRaw
         .map { it.substringAfter(ON_MARK, "").substringBefore(TN_MARK).trim().uppercase() }
-        .filter { it.isNotEmpty() }.toSet()
+    private val wantedOn: Set<String> = wantedOnList.filter { it.isNotEmpty() }.toSet()
 
     private companion object {
         const val MAX_PAGES = 6
+        const val SIG_PRODUCT = " || product: "
         const val TN_MARK = " #TN:"
         /** Since 0.5.0 Home Assistant also sends the order number: "name #ON:<order number> #TN:<tracking number>". */
         const val ON_MARK = " #ON:"
@@ -58,6 +59,9 @@ class ShopFlow(
         val END_OF_LIST = Regex("(?i)you may also like|คุณอาจจะชอบ|recommended for you")
         val QTY = Regex("(?i)\\bx\\s?\\d+\\b|\\bqty\\b")
         val LZ_EVENT = Regex("\\b\\d{1,2} [A-Z][a-z]{2}-\\d{1,2} [A-Z][a-z]{2}\\b")
+        /** Shown instead of an event when the seller delivers without a courier. */
+        val LZ_SELLER = Regex("(?i)seller handles the delivery")
+        fun isLzEvent(s: String): Boolean = LZ_EVENT.containsMatchIn(s) || LZ_SELLER.containsMatchIn(s)
         /** Event messages and labels of a Lazada card that are not product names. */
         val LZ_MESSAGE = Regex(
             "(?i)will attempt to deliver|handed over to|package delivered|get by \\d|in transit|out for delivery|" +
@@ -70,7 +74,7 @@ class ShopFlow(
         /** A line that is only a delivered status label ("Delivered"). */
         val DELIVERED_LABEL = Regex("(?i)^(delivered|parcel delivered|จัดส่งแล้ว)$")
         /** Image file names that Shopee/Lazada expose as node text (not product names). */
-        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}\\.")
+        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}")
         val STOP_WORDS = setOf(
             "with", "for", "and", "the", "brand", "pcs", "set", "smart", "new", "free", "returns", "days", "qty",
             "total", "item", "items", "order", "shop", "official", "store", "mall", "delivered", "transit", "package",
@@ -165,6 +169,11 @@ class ShopFlow(
         } else if (probeSigs.isNotEmpty()) {
             EventLog.add("Checking ${probeSigs.size} unmatched card(s) for tracking number(s) ${missingTn.joinToString(", ")}")
         }
+
+        // A card at the lower edge shows its event row only; the next page shows it again with its product.
+        // Without this the same order was opened twice.
+        val named = planned.keys.filter { SIG_PRODUCT in it }.map { it.substringBefore(SIG_PRODUCT) }.toSet()
+        planned.keys.filter { SIG_PRODUCT !in it && it in named }.forEach { planned.remove(it) }
 
         // Phase 2: open only the cards found in phase 1, deepest page first (that page is still on screen).
         val orders = JSONArray()
@@ -304,6 +313,8 @@ class ShopFlow(
         val productRow: Boolean,
         /** Name matches no open order: opened only to compare its tracking number. */
         val probe: Boolean = false,
+        /** Lazada: status label of a card the seller delivers himself ("In Transit"), null for courier cards. */
+        val sellerStatus: String? = null,
     )
 
     /** Tracking numbers of open orders that no card has named yet. */
@@ -329,7 +340,7 @@ class ShopFlow(
             visible.forEachIndexed { i, n ->
                 if (!CLOSED.containsMatchIn(n.text.toString())) return@forEachIndexed
                 val block = visible.drop(i + 1).map { it.text.toString().trim() }
-                    .takeWhile { !it.startsWith("Total") && !LZ_EVENT.containsMatchIn(it) }
+                    .takeWhile { !it.startsWith("Total") && !isLzEvent(it) }
                     .filter { !IMAGE_NAME.containsMatchIn(it) }
                     .take(8)
                 val hits = wantedIdx(block.joinToString(" "))
@@ -367,7 +378,7 @@ class ShopFlow(
             val done: String?
             if (pkg == Prefs.LAZADA) {
                 // Lazada: the event row of a card opens the delivery detail with courier and tracking number.
-                if (!LZ_EVENT.containsMatchIn(summary) || QTY.containsMatchIn(summary)) { rej("lzNoEvent"); continue }
+                if (!isLzEvent(summary) || QTY.containsMatchIn(summary)) { rej("lzNoEvent"); continue }
                 done = if (DELIVERED.containsMatchIn(summary)) "delivered" else null
             } else {
                 // Shopee: the product row opens the order with its shipping information.
@@ -376,19 +387,33 @@ class ShopFlow(
                 val cardLines = if (parentLines.size <= 35) parentLines else summaryLines
                 done = if (DELIVERED.containsMatchIn(context) || cardLines.any { DELIVERED_LABEL.matches(it.trim()) }) "delivered" else null
             }
-            val sig = (if (pkg == Prefs.SHOPEE) context else summary + " || " + context).take(400)
+            var sig = (if (pkg == Prefs.SHOPEE) context else summary).take(400)
+            var sellerStatus: String? = null
             var label = (if (context.length > summary.length) context else summary).take(1500)
             if (pkg == Prefs.LAZADA) {
                 // Lazada's delivery detail page names no product: pass the product rows below the event row.
                 // Texts inside the event row itself (the event message) are never taken as product name.
-                val products = texts.asSequence()
+                val rows = texts.asSequence()
                     .filter { Nodes.bounds(it).top >= b.bottom && Nodes.bounds(it).top < feedTop }
-                    .map { it.text?.toString()?.trim().orEmpty() }
-                    .takeWhile { !LZ_EVENT.containsMatchIn(it) }
-                    .filter { it.length >= 15 && !IMAGE_NAME.containsMatchIn(it) && !LZ_MESSAGE.containsMatchIn(it) }
+                    .takeWhile { !isLzEvent(it.text?.toString().orEmpty()) }
+                    .filter {
+                        val v = it.text?.toString()?.trim().orEmpty()
+                        v.length >= 15 && !IMAGE_NAME.containsMatchIn(v) && !LZ_MESSAGE.containsMatchIn(v)
+                    }
                     .take(8)
                     .toList()
-                if (products.isNotEmpty()) label = "Product: ${products.joinToString(" / ")} | $label"
+                val products = rows.map { it.text.toString().trim() }
+                if (products.isNotEmpty()) {
+                    label = "Product: ${products.joinToString(" / ")} | $label"
+                    // Event and first product name the card the same way at every scroll position.
+                    sig = "$summary$SIG_PRODUCT${products[0]}".take(400)
+                }
+                if (LZ_SELLER.containsMatchIn(summary)) {
+                    // There is no delivery page: the product row opens the order page, which shows the number.
+                    if (rows.isEmpty()) { rej("sellerNoProduct"); continue }
+                    target = rows[0]
+                    sellerStatus = statusAbove(r, t)
+                }
             }
             val hits = wantedIdx(label)
             // A delivered or closed card still counts as found: its order needs no further search.
@@ -397,7 +422,7 @@ class ShopFlow(
             if (closed != null) { seenWanted.addAll(hits); rej(closed); continue }
             if (!Safety.isSafe(target)) { rej("unsafe"); continue }
             if (wanted.isNotEmpty() && hits.isEmpty()) {
-                if (tnKnown) {
+                if (tnKnown && sellerStatus == null) {
                     // Maybe an open order under another name: its tracking number decides (phase 2).
                     rej("probe")
                     usedTargets.add(key)
@@ -410,11 +435,20 @@ class ShopFlow(
             }
             seenWanted.addAll(hits)
             usedTargets.add(key)
-            out.add(Card(sig, target, t, label, QTY.containsMatchIn(summary)))
+            val tap = if (sellerStatus != null) target else t
+            out.add(Card(sig, target, tap, label, QTY.containsMatchIn(summary), sellerStatus = sellerStatus))
         }
         EventLog.add("Cards: ${texts.size} texts, ${out.size} ok, skipped $why")
         // One card per order: prefer the product row over the shop header of the same order.
         return out.groupBy { it.sig }.values.map { g -> g.firstOrNull { it.productRow } ?: g.first() }
+    }
+
+    /** The status label right above the event row of a Lazada card ("In Transit"), "" when there is none. */
+    private fun statusAbove(r: AccessibilityNodeInfo, event: AccessibilityNodeInfo): String {
+        val top = Nodes.bounds(event).top
+        return Nodes.all(r, 400) { n -> n.isVisibleToUser && !n.text.isNullOrBlank() && Nodes.bounds(n).bottom <= top }
+            .maxByOrNull { Nodes.bounds(it).bottom }
+            ?.text?.toString()?.trim().orEmpty().take(40)
     }
 
     /**
@@ -527,6 +561,7 @@ class ShopFlow(
         val moved = Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }
         if (!moved) { EventLog.add("Order did not open: ${card.summary.take(60)}"); return null }
         settle(6000)
+        if (card.sellerStatus != null) return sellerOrder(card)
         var detailLines = Nodes.lines(root())
         var orderNo: String? = null
         if (pkg == Prefs.LAZADA) {
@@ -555,14 +590,18 @@ class ShopFlow(
 
     /**
      * Lazada's delivery detail names no order number, only the order page behind "View Order" does. Without
-     * the number Home Assistant cannot tell which order the page belongs to. The order page is opened only
-     * when the parcel's tracking number is new to Home Assistant (or there is none, e.g. delivery by the
-     * seller), and only the number is taken from it.
+     * the number Home Assistant cannot tell which order the page belongs to. The order page is opened once
+     * per parcel (the number is remembered), and only the number is taken from it.
      */
     private fun lazadaOrderNumber(lines: List<String>): String? {
         val text = lines.joinToString("\n")
         ORDER_NO_LABELED.find(text)?.let { return it.groupValues[1] }
-        if (Extract.tracking(text).any { it.uppercase() in wantedTn }) return null
+        val parcel = Extract.tracking(text).firstOrNull()?.uppercase()
+        if (parcel != null) {
+            val i = wantedTn.indexOf(parcel)
+            if (i >= 0) wantedOnList[i].ifEmpty { null }?.let { return it }
+            Prefs.orderOf(parcel)?.let { return it }
+        }
         val button = Nodes.findText(root(), "View Order") ?: return null
         val screen = root() ?: return null
         val before = hashNow()
@@ -586,10 +625,34 @@ class ShopFlow(
             no = number()
         }
         EventLog.add("Order number behind 'View Order': ${no ?: "not found"}")
+        if (no != null && parcel != null) Prefs.rememberOrder(parcel, no)
         a.back()
         Wait.cond(8_000) { Nodes.hasText(root(), "View Order") }
         settle(4000)
         return no
+    }
+
+    /** An order the seller delivers himself: only its number and the status from the list, no address. */
+    private fun sellerOrder(card: Card): JSONObject? {
+        fun number(): String? {
+            val page = Nodes.lines(root()).joinToString(" ")
+            return ORDER_NO_LABELED.find(page)?.groupValues?.get(1)
+                ?: LZ_ORDER_NO.findAll(page).map { it.value }.firstOrNull { it in wantedOn }
+        }
+        var no = number()
+        var scrolls = 0
+        while (no == null && scrolls < 2 && scrollForward()) {
+            scrolls++
+            no = number()
+        }
+        EventLog.add("Seller delivers (${card.sellerStatus}): order ${no ?: "number not found"}")
+        if (no == null) return null
+        return JSONObject()
+            .put("list_entry", card.summary)
+            .put("list_status", card.sellerStatus)
+            .put("detail_text", "Seller handles the delivery for this order. #$no")
+            .put("tracking_numbers", JSONArray())
+            .put("order_number", no)
     }
 
     private fun openTracking(): String? {
