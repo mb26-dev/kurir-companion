@@ -32,6 +32,11 @@ class ShopFlow(
     /** Known tracking number per open order ("" when none), same order as [wanted]. */
     private val wantedTn: List<String> = wantedRaw.map { it.substringAfter(TN_MARK, "").trim().uppercase() }
 
+    /** Order numbers Home Assistant waits for. */
+    private val wantedOn: Set<String> = wantedRaw
+        .map { it.substringAfter(ON_MARK, "").substringBefore(TN_MARK).trim().uppercase() }
+        .filter { it.isNotEmpty() }.toSet()
+
     private companion object {
         const val MAX_PAGES = 6
         const val TN_MARK = " #TN:"
@@ -523,7 +528,9 @@ class ShopFlow(
         if (!moved) { EventLog.add("Order did not open: ${card.summary.take(60)}"); return null }
         settle(6000)
         var detailLines = Nodes.lines(root())
+        var orderNo: String? = null
         if (pkg == Prefs.LAZADA) {
+            orderNo = lazadaOrderNumber(detailLines)
             // The Lazada delivery detail is the tracking page itself; its timeline continues below the first screen.
             val more = if (scrollForward()) Nodes.lines(root()) else emptyList()
             detailLines = (detailLines + more.filter { it !in detailLines })
@@ -539,11 +546,50 @@ class ShopFlow(
         val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
         o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
             .put("couriers", JSONArray(Extract.couriers(all)))
-        ORDER_NO_LABELED.find(all)?.groupValues?.get(1)?.let { o.put("order_number", it) }
+        (ORDER_NO_LABELED.find(all)?.groupValues?.get(1) ?: orderNo)?.let { o.put("order_number", it) }
         lastMapId?.let {
             o.put("map_image_id", it).put("map_url", "/api/image/serve/$it/original")
         }
         return o
+    }
+
+    /**
+     * Lazada's delivery detail names no order number, only the order page behind "View Order" does. Without
+     * the number Home Assistant cannot tell which order the page belongs to. The order page is opened only
+     * when the parcel's tracking number is new to Home Assistant (or there is none, e.g. delivery by the
+     * seller), and only the number is taken from it.
+     */
+    private fun lazadaOrderNumber(lines: List<String>): String? {
+        val text = lines.joinToString("\n")
+        ORDER_NO_LABELED.find(text)?.let { return it.groupValues[1] }
+        if (Extract.tracking(text).any { it.uppercase() in wantedTn }) return null
+        val button = Nodes.findText(root(), "View Order") ?: return null
+        val screen = root() ?: return null
+        val before = hashNow()
+        val target = Nodes.clickableAncestor(button, 4)
+            ?.takeIf { Nodes.bounds(it).height() < Nodes.bounds(screen).height() * 0.3 }
+        if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true && !a.tapCenter(button)) return null
+        if (!Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before }) {
+            EventLog.add("'View Order' did not open")
+            return null
+        }
+        settle(6000)
+        fun number(): String? {
+            val page = Nodes.lines(root()).joinToString(" ")
+            return ORDER_NO_LABELED.find(page)?.groupValues?.get(1)
+                ?: LZ_ORDER_NO.findAll(page).map { it.value }.firstOrNull { it in wantedOn }
+        }
+        var no = number()
+        var scrolls = 0
+        while (no == null && scrolls < 2 && scrollForward()) {
+            scrolls++
+            no = number()
+        }
+        EventLog.add("Order number behind 'View Order': ${no ?: "not found"}")
+        a.back()
+        Wait.cond(8_000) { Nodes.hasText(root(), "View Order") }
+        settle(4000)
+        return no
     }
 
     private fun openTracking(): String? {

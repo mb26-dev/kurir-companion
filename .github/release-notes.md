@@ -1,8 +1,10 @@
-## Kurir Companion v0.6.2 – who wakes the tablet
+## Kurir Companion v0.6.3 – Lazada orders are matched by order number
 
-### ✨ New
-- **Screen-on log** – every time the screen turns on, the app notes the time, whether a Kurir sync caused it, and which app came to the front. The last 12 entries are in the `screen_on` attribute of `sensor.kurir_companion_<device>`, so you can see in Home Assistant what wakes the tablet.
-- **`log` command** – `kurir_companion_command` with `command: log` sends the app's event log as the event `kurir_companion_log`.
+### 🐛 Fixed
+- **Lazada orders stayed on "ordered"** – Lazada's delivery page shows no order number, so Home Assistant could not tell which order it belongs to and ignored the status. The app now opens **View Order** on that page and reads the order number there. This also covers orders the seller delivers with their own tracking.
+
+### ℹ️ Good to know
+- The order page is only opened while the parcel's tracking number is not known to Home Assistant yet. Only the order number is taken from it, no address and no phone number.
 
 ### 📥 Update
 Open the app → **Check for update** → **Install**. If Google Play Protect warns about the app, choose **More details → Install anyway**.
