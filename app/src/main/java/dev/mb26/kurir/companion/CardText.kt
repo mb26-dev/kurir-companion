@@ -10,25 +10,39 @@ object CardText {
     private val TOTAL = Regex("(?i)^total\\b.*")
     private val AMOUNT = Regex("^฿.*")
     /** Buttons below a card: they come and go with the scroll position and say nothing about the parcel. */
-    private val BUTTON = Regex("(?i)^(order received|track order|view more|see original|contact seller|rate|buy again)$")
+    private val BUTTON = Regex("(?i)^(order received|track order|view more|see original|contact seller|rate|buy again|return/refund)$")
+    /** Status label in the upper right corner of a Shopee card. A delivered order stays in "To Receive" as "Delivered". */
+    private val STATUS = setOf("to receive", "to ship", "delivered", "completed")
+    private val DONE = setOf("delivered", "completed")
+    private val REFUNDED = Regex("(?i)^(refunded|cancelled|canceled|returned)$")
     private val ADS = Regex("(?i)^(you may also like|คุณอาจจะชอบ|recommended for you)$")
     private val LIVE = Regex("(?i)out for delivery|being delivered|attempt\\w* to deliver|delivery attempt|(?<!pick up )on (?:its|the) way to you|กำลังนำส่ง")
 
     /** [identity]: shop, product, variation and price, the same for the whole life of an order. [signature]: identity plus the latest news. */
-    data class Shopee(val identity: String, val signature: String)
+    data class Shopee(val identity: String, val signature: String, val delivered: Boolean = false)
 
     /** Null when the upper part of the card (shop, status, product) is not on screen. */
     fun shopee(lines: List<String>, tab: String): Shopee? {
         val rows = lines.map { it.trim() }.filter { it.isNotEmpty() && !BUTTON.matches(it) }
-        val status = rows.indexOfFirst { it.equals(tab, true) }
+        fun isStatus(s: String) = s.equals(tab, true) || s.lowercase() in STATUS
+        val status = rows.indexOfFirst { isStatus(it) }
         val qty = rows.indexOfFirst { QTY.matches(it) }
         if (status < 0 || qty <= status + 1) return null
         // More than one status: these are the texts of several cards.
-        if (rows.count { it.equals(tab, true) } > 1) return null
+        if (rows.count { isStatus(it) } > 1) return null
         val total = rows.indexOfFirst { TOTAL.matches(it) }
         if (total < 0) return null
         val amount = (total until rows.size).firstOrNull { AMOUNT.matches(rows[it]) } ?: return null
-        return Shopee(rows.subList(0, amount + 1).joinToString(" | "), rows.joinToString(" | "))
+        val done = rows[status].lowercase() in DONE
+        // The status label changes when the parcel arrives, the order stays the same.
+        val identity = rows.subList(0, amount + 1).mapIndexed { i, s -> if (i == status && done) "To Receive" else s }
+        return Shopee(identity.joinToString(" | "), rows.joinToString(" | "), done && rows.none { REFUNDED.matches(it) })
+    }
+
+    /** How far to scroll a list of height [list] so that a card of height [tallest] cut off at the edge is complete on the next screen. */
+    fun scrollStep(list: Int, tallest: Int): Int {
+        val card = if (tallest > 0) tallest + tallest / 20 else list / 2
+        return (list - card).coerceIn(minOf(200, list / 4), list * 3 / 4)
     }
 
     /** The parcel is with the driver: the page may show a live map, so it is read every time. */

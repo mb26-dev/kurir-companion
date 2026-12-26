@@ -162,6 +162,7 @@ object SyncRunner {
             if (wanted.isNotEmpty()) EventLog.add("Sync $shop: ${wanted.size} open order(s) from Home Assistant")
             // A search for new orders also reads Shopee's "To Ship" list: new orders wait there
             // until the seller hands them over, and Shopee sends no mail for most of them.
+            val main = ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, discover = discover)
             if (pkg == Prefs.SHOPEE && discover) {
                 val ship = JSONObject()
                 try {
@@ -169,10 +170,21 @@ object SyncRunner {
                 } catch (e: SyncError) {
                     EventLog.add("Sync $shop: 'To Ship' not read: ${e.message}")
                 }
-                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, discover = discover).run(res)
-                mergeLists(res, ship)
+                main.run(res)
+                mergeLists(res, ship, "To Ship")
             } else {
-                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, discover = discover).run(res)
+                main.run(res)
+            }
+            // An order that has left "To Receive" is finished ("Order Received" was pressed): read it in "Completed".
+            if (main.gone.isNotEmpty()) {
+                EventLog.add("No longer in 'To Receive': ${main.gone.joinToString(" / ") { it.take(40) }}")
+                val done = JSONObject()
+                try {
+                    ShopFlow(a, pkg, details, Prefs.maxDetailOrders, main.gone, ShopFlow.COMPLETED).run(done)
+                    mergeLists(res, done, ShopFlow.COMPLETED)
+                } catch (e: SyncError) {
+                    EventLog.add("Sync $shop: '${ShopFlow.COMPLETED}' not read: ${e.message}")
+                }
             }
             res.put("ok", true)
         } catch (e: Throwable) {
@@ -231,11 +243,11 @@ object SyncRunner {
     }
 
     /** Adds the orders and list text of a second list tab to the result of the first. */
-    private fun mergeLists(res: JSONObject, extra: JSONObject) {
+    private fun mergeLists(res: JSONObject, extra: JSONObject, tab: String) {
         val orders = res.optJSONArray("orders") ?: JSONArray().also { res.put("orders", it) }
         extra.optJSONArray("orders")?.let { for (i in 0 until it.length()) orders.put(it.get(i)) }
         val text = extra.optString("list_text")
-        if (text.isNotEmpty()) res.put("list_text", (res.optString("list_text") + "\n--- To Ship ---\n" + text).take(16000))
+        if (text.isNotEmpty()) res.put("list_text", (res.optString("list_text") + "\n--- $tab ---\n" + text).take(16000))
         for (k in listOf("pages", "opened", "unchanged", "scrolls")) res.put(k, res.optInt(k) + extra.optInt(k))
         val tns = LinkedHashSet<String>()
         for (src in listOf(res, extra)) src.optJSONArray("tracking_numbers")?.let { for (i in 0 until it.length()) tns.add(it.getString(i)) }

@@ -129,11 +129,14 @@ class ShopAccessibilityService : AccessibilityService() {
         return packageManager.resolveActivity(i, 0)?.activityInfo?.packageName ?: ""
     }
 
-    private fun gesture(path: Path, durationMs: Long): Boolean {
+    private fun gesture(path: Path, durationMs: Long): Boolean =
+        stroke(GestureDescription.StrokeDescription(path, 0, durationMs), durationMs)
+
+    private fun stroke(stroke: GestureDescription.StrokeDescription, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .addStroke(stroke)
             .build()
         val sent = dispatchGesture(g, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -165,6 +168,20 @@ class ShopAccessibilityService : AccessibilityService() {
         p.moveTo(x, m.heightPixels * 0.78f)
         p.lineTo(x, m.heightPixels * 0.30f)
         return gesture(p, 450)
+    }
+
+    /** Moves the list up by [px] without momentum: the finger rests before it is lifted. */
+    fun dragUp(px: Int): Boolean {
+        val m = resources.displayMetrics
+        val x = m.widthPixels / 2f
+        val y = m.heightPixels * 0.82f
+        val end = (y - px).coerceAtLeast(m.heightPixels * 0.2f)
+        val move = GestureDescription.StrokeDescription(
+            Path().apply { moveTo(x, y); lineTo(x, end) }, 0, 600, true
+        )
+        if (!stroke(move, 600)) return false
+        val rest = Path().apply { moveTo(x, end); lineTo(x, end - 1f) }
+        return stroke(move.continueStroke(rest, 0, 250, false), 250)
     }
 
     fun swipeDown(): Boolean {

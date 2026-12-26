@@ -30,6 +30,40 @@ class CardTextTest {
         assertNull(card("LESTPRO | To Receive | Round Head Nut With Ring | x4 | ฿10"))
     }
 
+    private val microSd = "MemoryME | To Receive | (Express Delivery) APACER Micro SDcard 32/64/128GB | Apacer_32GB (100MB) | x1 | ฿520 | ฿359 | Total 1 item | : | ฿251 | Expected delivery: 26 Dec | Parcel is in the process of being delivered"
+    private val microSdDelivered = "MemoryME | Delivered | (Express Delivery) APACER Micro SDcard 32/64/128GB | Apacer_32GB (100MB) | x1 | ฿520 | ฿359 | Total 1 item | : | ฿251 | Delivered on 26 Dec | Return/Refund | Order Received"
+
+    @Test fun deliveredCardInTheToReceiveList() {
+        val c = card(microSdDelivered)!!
+        assertTrue(c.delivered)
+        assertFalse(card(microSd)!!.delivered)
+        // Still recognised as the order that was read while it was on its way.
+        assertEquals(card(microSd)!!.identity, c.identity)
+        assertNotEquals(card(microSd)!!.signature, c.signature)
+    }
+
+    @Test fun cardInTheCompletedList() {
+        val done = microSdDelivered.replace("| Delivered |", "| Completed |").replace("Delivered on 26 Dec", "Rate by 14 Jan to earn 5.2 Coins")
+        val c = CardText.shopee(done.split(" | "), "Completed")!!
+        assertTrue(c.delivered)
+        assertEquals(card(microSd)!!.identity, c.identity)
+        assertFalse(CardText.shopee("ohogadget | Completed | ESP32-C6 Case | Orange | Refunded | x1 | ฿69 | Total 1 item | : | ฿69".split(" | "), "Completed")!!.delivered)
+    }
+
+    @Test fun deliveredAndOpenCardTogetherAreNoCard() {
+        assertNull(card("$microSdDelivered | $meanwell"))
+    }
+
+    @Test fun oneScreenDownNeverSkipsACard() {
+        // Portrait and landscape of the test tablet, tallest card 673 px.
+        for (list in listOf(2414, 1334)) {
+            val step = CardText.scrollStep(list, 673)
+            assertTrue("$step of $list", step in 200..(list - 673))
+        }
+        assertTrue(CardText.scrollStep(1334, 0) <= 1334 / 2)
+        assertTrue(CardText.scrollStep(1334, 1300) >= 200)
+    }
+
     @Test fun moreThanOneItem() {
         val c = card("LESTPRO | To Receive | Round Head Nut | M2.5x6x6 (10 units) | x4 | ฿10 | View More | Total 5 items | : | ฿52 | Expected delivery: 27 Dec | Parcel has arrived at the sorting center")!!
         assertEquals("LESTPRO | To Receive | Round Head Nut | M2.5x6x6 (10 units) | x4 | ฿10 | Total 5 items | : | ฿52", c.identity)

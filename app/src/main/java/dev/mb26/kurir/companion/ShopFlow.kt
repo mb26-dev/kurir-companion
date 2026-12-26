@@ -23,8 +23,8 @@ class ShopFlow(
      * Orders Home Assistant still waits for: product name, optionally followed by " #TN:" and the tracking
      * number Home Assistant already knows. Empty = open every undelivered card.
      */
-    wantedRaw: List<String> = emptyList(),
-    /** Shopee list tab to read: "To Receive" (shipped orders) or "To Ship" (paid, not handed over yet). */
+    private val wantedRaw: List<String> = emptyList(),
+    /** Shopee list tab to read: "To Receive" (shipped orders), "To Ship" (paid, not handed over yet) or [COMPLETED]. */
     private val shopeeTab: String = "To Receive",
     /** Look for orders Home Assistant does not know yet: read Shopee's short lists to their end. */
     private val discover: Boolean = false,
@@ -39,9 +39,11 @@ class ShopFlow(
         .map { it.substringAfter(ON_MARK, "").substringBefore(TN_MARK).trim().uppercase() }
     private val wantedOn: Set<String> = wantedOnList.filter { it.isNotEmpty() }.toSet()
 
-    private companion object {
+    companion object {
+        /** Shopee's list of finished orders, newest first. */
+        const val COMPLETED = "Completed"
         /** A card is opened again after this time even when its text has not changed. */
-        const val CACHE_MS = 20 * 60 * 60 * 1000L
+        private const val CACHE_MS = 20 * 60 * 60 * 1000L
         const val SIG_PRODUCT = " || product: "
         const val TN_MARK = " #TN:"
         /** Since 0.5.0 Home Assistant also sends the order number: "name #ON:<order number> #TN:<tracking number>". */
@@ -71,8 +73,6 @@ class ShopFlow(
             "(?i)delivered on|package delivered|parcel (has been )?(successfully )?delivered|order (has been )?delivered|" +
                 "delivered successfully|ส่งพัสดุเรียบร้อยแล้ว|จัดส่งสำเร็จ|ได้รับสินค้าแล้ว"
         )
-        /** A line that is only a delivered status label ("Delivered"). */
-        val DELIVERED_LABEL = Regex("(?i)^(delivered|parcel delivered|จัดส่งแล้ว)$")
         /** Image file names that Shopee/Lazada expose as node text (not product names). */
         val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}")
         val STOP_WORDS = setOf(
@@ -98,6 +98,11 @@ class ShopFlow(
     /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
     private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
+    /** Height of the tallest card seen, for the scroll distance. */
+    private var tallest = 0
+    /** Orders (as in the constructor) that were in Shopee's "To Receive" list before and are gone from it now. */
+    var gone: List<String> = emptyList()
+        private set
     private val mapIds = ArrayList<String>()
     private var lastMapId: String? = null
 
@@ -126,12 +131,13 @@ class ShopFlow(
         val screen = object : ListScreen<Card> {
             override fun cards(allowCut: Boolean) = root()?.let { findCards(it, allowCut) } ?: emptyList()
             override fun endVisible() = atEnd()
-            override fun scroll() = scrollForward().also { if (it) curPage++ }
+            override fun scroll() = scrollForward(list = true).also { if (it) curPage++ }
             override fun reopen() = resetList().also { curPage = 0 }
         }
         // Lazada's list goes on with the whole order history, newest first: stop once it shows finished orders only.
         val walker = ListWalker(
             screen, { c: Card -> c.sig },
+            maxScrolls = if (shopeeTab == COMPLETED) 3 else 12,
             isOpen = { it.closed == null },
             maxFinished = if (pkg == Prefs.LAZADA) 2 else Int.MAX_VALUE,
         )
@@ -155,7 +161,17 @@ class ShopFlow(
                     .ifEmpty { card.sig } + " " + (o.optJSONArray("tracking_numbers")?.optString(0) ?: "")
                 return seenOrders.add(key).also { if (it) orders.put(o) }
             }
-            if (card.closed != null) {
+            // The card itself says that the order has arrived; its page is only opened for the time and the last scans.
+            fun putDelivered() {
+                if (known.size == 1) put(
+                    JSONObject().put("order_number", known[0]).put("list_entry", card.summary)
+                        .put("list_status", "Delivered").put("tracking_numbers", JSONArray())
+                )
+            }
+            // A delivered Shopee order Home Assistant still waits for (or one never read before) is opened once.
+            val arrived = pkg == Prefs.SHOPEE && card.closed == "delivered" &&
+                (knownWanted.isNotEmpty() || (known.isEmpty() && shopeeTab != COMPLETED))
+            if (card.closed != null && !arrived) {
                 seenWanted.addAll(hits)
                 if (card.closed == "delivered" && known.size == 1 && knownWanted.size == 1) {
                     put(
@@ -172,10 +188,16 @@ class ShopFlow(
                 seenWanted.addAll(hits)
                 return@walk CardResult.NOT_OPENED
             }
-            if (!details || opened >= maxOrders) return@walk CardResult.NOT_OPENED
+            if (!details || opened >= maxOrders) {
+                if (arrived) putDelivered()
+                return@walk CardResult.NOT_OPENED
+            }
             opened++
             EventLog.add("Open: ${card.identity.take(50)} | ${card.sig.takeLast(60)}")
             val o = openOrder(card)
+            if (o == null && arrived) putDelivered()
+            // The label on the card counts when the page names no state.
+            if (arrived) o?.put("list_status", "Delivered")
             if (o != null && put(o)) {
                 val number = o.optString("order_number")
                 val tns = o.optJSONArray("tracking_numbers") ?: JSONArray()
@@ -198,6 +220,12 @@ class ShopFlow(
         if (wanted.isNotEmpty() && seenWanted.size < wanted.size) {
             val missing = wanted.filterIndexed { i, _ -> i !in seenWanted }
             EventLog.add("Not seen in the list: ${missing.joinToString(" / ") { it.take(40) }}")
+        }
+        if (pkg == Prefs.SHOPEE && shopeeTab == "To Receive") {
+            if (walker.complete && walker.scrolls < 12) {
+                gone = wantedRaw.filterIndexed { i, _ -> i !in seenWanted && Prefs.wasInReceive(wantedOnList[i]) }
+            }
+            Prefs.rememberReceive((0 until orders.length()).map { orders.getJSONObject(it).optString("order_number") })
         }
 
         // Afterwards: cancelled Lazada orders that HA still lists as open. The order number on their detail page
@@ -227,7 +255,7 @@ class ShopFlow(
             .put("unchanged", unchanged)
             .put("scrolls", walker.scrolls)
 
-        if (pkg == Prefs.SHOPEE && details) {
+        if (pkg == Prefs.SHOPEE && details && shopeeTab != COMPLETED) {
             Prefs.rotateMapImages(mapIds).forEach { CompanionService.instance?.deleteImage(it) }
         }
     }
@@ -267,14 +295,17 @@ class ShopFlow(
         }
         if (me == null) throw SyncError("Shopee: 'Me' tab not found")
         click(me)
-        val tab = Wait.poll(12_000) { Nodes.findText(root(), shopeeTab) }
-            ?: throw SyncError("Shopee: '$shopeeTab' not found")
+        // "Completed" is no button on the "Me" page, only a tab of the purchase list.
+        val entry = if (shopeeTab == COMPLETED) "To Receive" else shopeeTab
+        val tab = Wait.poll(12_000) { Nodes.findText(root(), entry) }
+            ?: throw SyncError("Shopee: '$entry' not found")
         click(tab)
         if (!Wait.cond(12_000) { Nodes.hasText(root(), "My Purchases") }) {
             throw SyncError("Shopee: 'My Purchases' did not open")
         }
         Wait.cond(10_000) { rowsVisible() }
         Thread.sleep(1000)
+        if (entry != shopeeTab && !switchShopeeTab()) throw SyncError("Shopee: '$shopeeTab' did not open")
     }
 
     private fun openLazada() {
@@ -323,11 +354,15 @@ class ShopFlow(
         }
     }
 
-    /** Scrolls the order list one screen down with a vertical swipe (never sideways into another tab). */
-    private fun scrollForward(): Boolean {
+    /**
+     * Scrolls one screen down with a vertical swipe (never sideways into another tab). In the order [list] only so
+     * far that a card cut off at the lower edge is complete afterwards, also in landscape.
+     */
+    private fun scrollForward(list: Boolean = false): Boolean {
         if (atEnd()) return false
         val before = hashNow()
-        a.swipeUp()
+        val height = if (list && pkg == Prefs.SHOPEE) Nodes.scrollable(root())?.let { Nodes.bounds(it).height() } ?: 0 else 0
+        if (height <= 0 || !a.dragUp(CardText.scrollStep(height, tallest))) a.swipeUp()
         Thread.sleep(1000)
         settle(4000)
         if (hashNow() != before) return true
@@ -447,8 +482,8 @@ class ShopFlow(
                 val text = own ?: CardText.shopee(parentLines, shopeeTab)
                 if (text == null) { rej("partial"); continue }
                 if (Nodes.bounds(cardNode).bottom >= lowerEdge) { rej("cut"); continue }
-                val card = cardLines.joinToString(" | ")
-                if (DELIVERED.containsMatchIn(card) || cardLines.any { DELIVERED_LABEL.matches(it.trim()) }) done = "delivered"
+                tallest = maxOf(tallest, Nodes.bounds(cardNode).height())
+                if (text.delivered) done = "delivered"
                 sig = text.signature
                 identity = text.identity
             }
@@ -484,7 +519,7 @@ class ShopFlow(
             }
             // A delivered or closed card still counts as found: its order needs no further search.
             val closed = done ?: if (CLOSED.containsMatchIn(if (pkg == Prefs.SHOPEE) sig else context)) "closed" else null
-            if (closed == null && !Safety.isSafe(target)) { rej("unsafe"); continue }
+            if ((closed == null || pkg == Prefs.SHOPEE && closed == "delivered") && !Safety.isSafe(target)) { rej("unsafe"); continue }
             usedTargets.add(key)
             val tap = if (sellerStatus != null) target else t
             out.add(Card(sig, identity, target, tap, label, closed, sellerStatus, QTY.containsMatchIn(summary)))

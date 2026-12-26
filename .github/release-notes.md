@@ -1,11 +1,11 @@
-## Kurir Companion v0.6.6 – shorter Lazada syncs
+## Kurir Companion v0.6.7 – delivered Shopee orders
 
 ### 🐛 Fixed
-- **Lazada scrolled through the whole order history** – the app now stops as soon as it has seen every open order, or after two screens that show delivered orders only.
-- **Out for delivery with Thailand Post** – "in the process of being delivered" now counts as out for delivery.
+- **Delivered Shopee orders stayed "out for delivery"** – Shopee keeps a delivered order in *To Receive* and only changes its label to "Delivered". The app skipped exactly these cards. It now reads them once, with the delivery time and the last scans.
+- **Orders missed in landscape** – the list moved too far per scroll and some cards were never completely on screen. The scroll distance now fits the cards.
 
 ### ✨ New
-- The event log names every order that is opened, so it is easy to see what a sync did.
+- When an order has left *To Receive* because **Order Received** was pressed, the app looks it up in *Completed* and reports it as delivered.
 
 ### ℹ️ Good to know
 - Works best with Kurir v1.0.0b16 or newer in Home Assistant.

@@ -88,6 +88,19 @@ object Prefs {
     private fun parcelOrders(): List<String> =
         (p.getString("parcel_orders", "") ?: "").split(',').filter { it.contains('=') }
 
+    /** Shopee orders that have been in the "To Receive" list (the last 60): when one is gone from it, it is finished. */
+    fun wasInReceive(order: String): Boolean = order in receiveOrders()
+
+    fun rememberReceive(orders: List<String>) {
+        val new = orders.filter { it.isNotEmpty() }
+        if (new.isEmpty()) return
+        val all = receiveOrders().filter { it !in new } + new
+        p.edit().putString("receive_orders", all.takeLast(60).joinToString(",")).apply()
+    }
+
+    private fun receiveOrders(): List<String> =
+        (p.getString("receive_orders", "") ?: "").split(',').filter { it.isNotEmpty() }
+
     // ---- order cards already read (keys are short hashes of the card text) ----
 
     private fun key(s: String): String =
