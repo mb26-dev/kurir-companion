@@ -48,6 +48,7 @@ object SyncRunner {
         details: Boolean? = null,
         force: Boolean = false,
         wanted: List<String> = emptyList(),
+        discover: Boolean = wanted.isEmpty(),
     ) {
         val shop = Prefs.shopOf(pkg)
         if (!queued.add(pkg)) {
@@ -58,7 +59,7 @@ object SyncRunner {
         val app = ctx.applicationContext
         exec.execute {
             try {
-                runSync(app, pkg, requestId, details ?: Prefs.readDetails, force, wanted)
+                runSync(app, pkg, requestId, details ?: Prefs.readDetails, force, wanted, discover)
             } finally {
                 queued.remove(pkg)
             }
@@ -108,7 +109,7 @@ object SyncRunner {
                 acquire(ms)
             }
 
-    private fun runSync(ctx: Context, pkg: String, rid: String, details: Boolean, force: Boolean, wanted: List<String>) {
+    private fun runSync(ctx: Context, pkg: String, rid: String, details: Boolean, force: Boolean, wanted: List<String>, discover: Boolean) {
         val shop = Prefs.shopOf(pkg)
         // Keeps the CPU running for this sync only, including the wait for an idle tablet.
         val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + 10 * 60 * 1000L)
@@ -139,13 +140,13 @@ object SyncRunner {
                 setBusy("")
                 return
             }
-            runSyncNow(ctx, pkg, shop, rid, details, wanted)
+            runSyncNow(ctx, pkg, shop, rid, details, wanted, discover)
         } finally {
             if (cpu.isHeld) cpu.release()
         }
     }
 
-    private fun runSyncNow(ctx: Context, pkg: String, shop: String, rid: String, details: Boolean, wanted: List<String>) {
+    private fun runSyncNow(ctx: Context, pkg: String, shop: String, rid: String, details: Boolean, wanted: List<String>, discover: Boolean) {
         val t0 = System.currentTimeMillis()
         val res = JSONObject().put("shop", shop).put("request_id", rid).put("started", Time.iso(t0))
         var lock: PowerManager.WakeLock? = null
@@ -159,19 +160,19 @@ object SyncRunner {
             prev = a.lastAppPackage
             lock = wake(ctx)
             if (wanted.isNotEmpty()) EventLog.add("Sync $shop: ${wanted.size} open order(s) from Home Assistant")
-            // A full sync (no open orders sent) also reads Shopee's "To Ship" list: new orders wait there
+            // A search for new orders also reads Shopee's "To Ship" list: new orders wait there
             // until the seller hands them over, and Shopee sends no mail for most of them.
-            if (pkg == Prefs.SHOPEE && wanted.isEmpty()) {
+            if (pkg == Prefs.SHOPEE && discover) {
                 val ship = JSONObject()
                 try {
-                    ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, "To Ship").run(ship)
+                    ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, "To Ship", discover).run(ship)
                 } catch (e: SyncError) {
                     EventLog.add("Sync $shop: 'To Ship' not read: ${e.message}")
                 }
-                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted).run(res)
+                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, discover = discover).run(res)
                 mergeLists(res, ship)
             } else {
-                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted).run(res)
+                ShopFlow(a, pkg, details, Prefs.maxDetailOrders, wanted, discover = discover).run(res)
             }
             res.put("ok", true)
         } catch (e: Throwable) {

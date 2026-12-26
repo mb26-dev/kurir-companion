@@ -212,10 +212,15 @@ class CompanionService : Service(), HaSocket.Listener {
         data.optJSONArray("open_items")?.let { arr ->
             for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(wanted::add)
         }
+        // A search for new orders names the open ones as "known_items": the lists are read to the end anyway.
+        val discover = !data.has("open_items")
+        data.optJSONArray("known_items")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(wanted::add)
+        }
         EventLog.add("Command from HA: $cmd")
         when (cmd) {
-            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force, wanted)
-            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force, wanted)
+            "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force, wanted, discover)
+            "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force, wanted, discover)
             "sync_all" -> {
                 SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
                 SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)

@@ -48,6 +48,7 @@ class CardTextTest {
     @Test fun parcelWithTheDriver() {
         assertTrue(CardText.isLive("Parcel is out for delivery"))
         assertTrue(CardText.isLive("[Flash TH TAP] will attempt to deliver your package today."))
+        assertTrue(CardText.isLive("Parcel is in the process of being delivered"))
         assertFalse(CardText.isLive("Courier is on the way to pick up the parcel."))
         assertFalse(CardText.isLive(meanwell))
     }

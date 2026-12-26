@@ -26,6 +26,8 @@ class ShopFlow(
     wantedRaw: List<String> = emptyList(),
     /** Shopee list tab to read: "To Receive" (shipped orders) or "To Ship" (paid, not handed over yet). */
     private val shopeeTab: String = "To Receive",
+    /** Look for orders Home Assistant does not know yet: read Shopee's short lists to their end. */
+    private val discover: Boolean = false,
 ) {
     /** Product names of the open orders. */
     private val wanted: List<String> = wantedRaw.map { it.substringBefore(TN_MARK).substringBefore(ON_MARK).trim() }
@@ -127,9 +129,14 @@ class ShopFlow(
             override fun scroll() = scrollForward().also { if (it) curPage++ }
             override fun reopen() = resetList().also { curPage = 0 }
         }
-        val walker = ListWalker(screen, { c: Card -> c.sig })
+        // Lazada's list goes on with the whole order history, newest first: stop once it shows finished orders only.
+        val walker = ListWalker(
+            screen, { c: Card -> c.sig },
+            isOpen = { it.closed == null },
+            maxFinished = if (pkg == Prefs.LAZADA) 2 else Int.MAX_VALUE,
+        )
         walker.walk(
-            enough = { wanted.isNotEmpty() && seenWanted.size >= wanted.size },
+            enough = { wanted.isNotEmpty() && seenWanted.size >= wanted.size && !(discover && pkg == Prefs.SHOPEE) },
             onScreen = {
                 val lines = Nodes.lines(root())
                 val h = lines.hashCode()
@@ -160,12 +167,14 @@ class ShopFlow(
             }
             val before = Prefs.cachedCard(card.sig, CACHE_MS)
             if (before != null && !(pkg == Prefs.SHOPEE && CardText.isLive(card.sig))) {
+                if (!card.sellerStatus.isNullOrEmpty()) before.put("list_status", card.sellerStatus)
                 if (put(before.put("unchanged", true))) unchanged++
                 seenWanted.addAll(hits)
                 return@walk CardResult.NOT_OPENED
             }
             if (!details || opened >= maxOrders) return@walk CardResult.NOT_OPENED
             opened++
+            EventLog.add("Open: ${card.identity.take(50)} | ${card.sig.takeLast(60)}")
             val o = openOrder(card)
             if (o != null && put(o)) {
                 val number = o.optString("order_number")
@@ -471,7 +480,6 @@ class ShopFlow(
                     if (rows.isEmpty()) { rej("sellerNoProduct"); continue }
                     target = rows[0]
                     sellerStatus = statusAbove(r, t)
-                    sig += " | $sellerStatus"
                 }
             }
             // A delivered or closed card still counts as found: its order needs no further search.

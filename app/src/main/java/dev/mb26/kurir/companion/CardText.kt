@@ -12,7 +12,7 @@ object CardText {
     /** Buttons below a card: they come and go with the scroll position and say nothing about the parcel. */
     private val BUTTON = Regex("(?i)^(order received|track order|view more|see original|contact seller|rate|buy again)$")
     private val ADS = Regex("(?i)^(you may also like|คุณอาจจะชอบ|recommended for you)$")
-    private val LIVE = Regex("(?i)out for delivery|attempt\\w* to deliver|delivery attempt|(?<!pick up )on (?:its|the) way to you|กำลังนำส่ง")
+    private val LIVE = Regex("(?i)out for delivery|being delivered|attempt\\w* to deliver|delivery attempt|(?<!pick up )on (?:its|the) way to you|กำลังนำส่ง")
 
     /** [identity]: shop, product, variation and price, the same for the whole life of an order. [signature]: identity plus the latest news. */
     data class Shopee(val identity: String, val signature: String)
