@@ -2,6 +2,7 @@ package dev.mb26.kurir.companion
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONObject
 
 object Prefs {
     const val SHOPEE = "com.shopee.th"
@@ -86,4 +87,50 @@ object Prefs {
 
     private fun parcelOrders(): List<String> =
         (p.getString("parcel_orders", "") ?: "").split(',').filter { it.contains('=') }
+
+    // ---- order cards already read (keys are short hashes of the card text) ----
+
+    private fun key(s: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(10).joinToString("") { "%02x".format(it) }
+
+    private fun obj(name: String): JSONObject = try {
+        JSONObject(p.getString(name, "{}") ?: "{}")
+    } catch (_: Exception) {
+        JSONObject()
+    }
+
+    /** Removes the oldest entries ("at") until [max] are left. */
+    private fun trim(o: JSONObject, max: Int) {
+        val old = o.keys().asSequence().toList().sortedBy { o.optJSONObject(it)?.optLong("at") ?: 0L }
+        old.take((old.size - max).coerceAtLeast(0)).forEach { o.remove(it) }
+    }
+
+    /** Order numbers seen behind cards of this shop, product and price (more than one after a reorder). */
+    fun ordersOfCard(identity: String): List<String> {
+        if (identity.isEmpty()) return emptyList()
+        return obj("card_orders").optJSONObject(key(identity))?.optString("orders").orEmpty().split(',').filter { it.isNotEmpty() }
+    }
+
+    fun rememberCard(identity: String, order: String) {
+        if (identity.isEmpty()) return
+        val all = obj("card_orders")
+        val orders = (ordersOfCard(identity) - order + order).takeLast(3)
+        all.put(key(identity), JSONObject().put("at", System.currentTimeMillis()).put("orders", orders.joinToString(",")))
+        trim(all, 80)
+        p.edit().putString("card_orders", all.toString()).apply()
+    }
+
+    /** What was read behind a card with exactly this text, null when it is new, has changed or is older than [maxAgeMs]. */
+    fun cachedCard(sig: String, maxAgeMs: Long): JSONObject? {
+        val e = obj("card_cache").optJSONObject(key(sig)) ?: return null
+        val age = System.currentTimeMillis() - e.optLong("at")
+        return if (age in 0..maxAgeMs) e.optJSONObject("entry") else null
+    }
+
+    fun cacheCard(sig: String, entry: JSONObject) {
+        val all = obj("card_cache")
+        all.put(key(sig), JSONObject().put("at", System.currentTimeMillis()).put("entry", entry))
+        trim(all, 40)
+        p.edit().putString("card_cache", all.toString()).apply()
+    }
 }

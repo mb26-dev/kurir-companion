@@ -218,7 +218,7 @@ object SyncRunner {
             res.put("finished", Time.iso()).put("duration_s", secs)
             val ok = res.optBoolean("ok")
             val orders = res.optJSONArray("orders")?.length() ?: 0
-            val summary = if (ok) "ok, $orders order details, ${secs}s" else "failed: ${res.optString("error")}"
+            val summary = if (ok) "ok, $orders orders, ${res.optInt("opened")} opened, ${res.optInt("scrolls")} scrolls, ${secs}s" else "failed: ${res.optString("error")}"
             lastResult = "$shop $summary"
             val stamp = Time.iso() + " " + summary
             if (pkg == Prefs.SHOPEE) Prefs.lastShopee = stamp else Prefs.lastLazada = stamp
@@ -235,7 +235,7 @@ object SyncRunner {
         extra.optJSONArray("orders")?.let { for (i in 0 until it.length()) orders.put(it.get(i)) }
         val text = extra.optString("list_text")
         if (text.isNotEmpty()) res.put("list_text", (res.optString("list_text") + "\n--- To Ship ---\n" + text).take(16000))
-        res.put("pages", res.optInt("pages") + extra.optInt("pages"))
+        for (k in listOf("pages", "opened", "unchanged", "scrolls")) res.put(k, res.optInt(k) + extra.optInt(k))
         val tns = LinkedHashSet<String>()
         for (src in listOf(res, extra)) src.optJSONArray("tracking_numbers")?.let { for (i in 0 until it.length()) tns.add(it.getString(i)) }
         res.put("tracking_numbers", JSONArray(tns.toList()))

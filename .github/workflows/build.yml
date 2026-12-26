@@ -42,7 +42,7 @@ jobs:
           KC_KEYSTORE_PASSWORD: ${{ secrets.KC_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
-          gradle --no-daemon --console=plain :app:assembleRelease 2>&1 | tee build.log
+          gradle --no-daemon --console=plain :app:testReleaseUnitTest :app:assembleRelease 2>&1 | tee build.log
           VERSION=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p dist
