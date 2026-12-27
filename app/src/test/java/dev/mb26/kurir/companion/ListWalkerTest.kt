@@ -71,11 +71,22 @@ class ListWalkerTest {
         // Lazada: 5 open orders on top (one delivered among them), then a long history without an end.
         val list = FakeList(40, feed = false)
         val open = setOf("order 0", "order 1", "order 2", "order 4")
-        val w = ListWalker(list, { it }, isOpen = { it in open }, maxFinished = 2)
+        val w = ListWalker(list, { it }, isOpen = { it in open }, maxFinished = { 2 })
         val seen = ArrayList<String>()
         w.walk({ false }) { seen.add(it); CardResult.NOT_OPENED }
         assertTrue(seen.containsAll(open))
         assertTrue("swipes ${list.swipes}", list.swipes <= 4)
+    }
+
+    @Test fun keepsLookingPastDeliveredOrdersWhileOneIsMissing() {
+        // Lazada, 27 Dec 2026: the lamp socket stands below several delivered orders.
+        val list = FakeList(40, feed = false)
+        val open = setOf("order 0", "order 1", "order 9")
+        val seen = ArrayList<String>()
+        val w = ListWalker(list, { it }, isOpen = { it in open }, maxFinished = { if (seen.containsAll(open)) 2 else 5 })
+        w.walk({ false }) { seen.add(it); CardResult.NOT_OPENED }
+        assertTrue(seen.containsAll(open))
+        assertTrue("swipes ${list.swipes}", list.swipes <= 9)
     }
 
     @Test fun stopsWhenAllWantedOrdersAreSeen() {

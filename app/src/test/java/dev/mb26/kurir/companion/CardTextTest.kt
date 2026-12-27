@@ -64,6 +64,15 @@ class CardTextTest {
         assertTrue(CardText.scrollStep(1334, 1300) >= 200)
     }
 
+    @Test fun whichDeliveredCardsAreReported() {
+        // A sync from Home Assistant names the open orders: only those matter.
+        assertTrue(CardText.reportDelivered(known = listOf("A"), wanted = setOf("A", "B")))
+        assertFalse(CardText.reportDelivered(known = listOf("C"), wanted = setOf("A", "B")))
+        // The button in the app names none: every delivered order counts, Home Assistant knows which one is open.
+        assertTrue(CardText.reportDelivered(known = listOf("C"), wanted = emptySet()))
+        assertTrue(CardText.reportDelivered(known = emptyList(), wanted = setOf("A")))
+    }
+
     @Test fun twoOrdersInOneParcel() {
         // Lazada, 27 Dec 2026: lamp and cable of two sellers travel in parcel TH65019GX2703H0.
         val lamp = "1144424107096610"

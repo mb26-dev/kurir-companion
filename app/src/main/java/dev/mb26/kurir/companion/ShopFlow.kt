@@ -139,7 +139,8 @@ class ShopFlow(
             screen, { c: Card -> c.sig },
             maxScrolls = if (shopeeTab == COMPLETED) 3 else 12,
             isOpen = { it.closed == null },
-            maxFinished = if (pkg == Prefs.LAZADA) 2 else Int.MAX_VALUE,
+            // An order that is still missing may stand below delivered ones.
+            maxFinished = { if (pkg != Prefs.LAZADA) Int.MAX_VALUE else if (seenWanted.size < wanted.size) 5 else 2 },
         )
         walker.walk(
             enough = { wanted.isNotEmpty() && seenWanted.size >= wanted.size && !(discover && pkg == Prefs.SHOPEE) },
@@ -170,10 +171,10 @@ class ShopFlow(
             }
             // A delivered Shopee order Home Assistant still waits for (or one never read before) is opened once.
             val arrived = pkg == Prefs.SHOPEE && card.closed == "delivered" &&
-                (knownWanted.isNotEmpty() || (known.isEmpty() && shopeeTab != COMPLETED))
+                CardText.reportDelivered(known, wantedOn) && (known.isNotEmpty() || shopeeTab != COMPLETED)
             if (card.closed != null && !arrived) {
                 seenWanted.addAll(hits)
-                if (card.closed == "delivered" && known.size == 1 && knownWanted.size == 1) {
+                if (card.closed == "delivered" && known.size == 1 && CardText.reportDelivered(known, wantedOn)) {
                     put(
                         JSONObject().put("order_number", known[0]).put("list_entry", card.summary)
                             .put("list_status", "Delivered").put("tracking_numbers", JSONArray())

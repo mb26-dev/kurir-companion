@@ -52,6 +52,13 @@ object CardText {
     fun orderFor(ordersOfParcel: List<String>, ordersOfCard: List<String>): String? =
         ordersOfParcel.filter { it.isNotEmpty() && it in ordersOfCard }.distinct().singleOrNull()
 
+    /**
+     * Whether a delivered card has news for Home Assistant. [known]: orders seen behind this card before, [wanted]:
+     * open orders in Home Assistant, empty when the sync was started in the app and nobody named them.
+     */
+    fun reportDelivered(known: List<String>, wanted: Set<String>): Boolean =
+        known.isEmpty() || wanted.isEmpty() || known.any { it in wanted }
+
     /** The parcel is with the driver: the page may show a live map, so it is read every time. */
     fun isLive(card: String): Boolean = LIVE.containsMatchIn(card)
 

@@ -25,7 +25,7 @@ class ListWalker<C>(
     /** An order that is still on its way (false: delivered or closed). */
     private val isOpen: (C) -> Boolean = { true },
     /** Stop after this many screens in a row that show finished orders only. */
-    private val maxFinished: Int = Int.MAX_VALUE,
+    private val maxFinished: () -> Int = { Int.MAX_VALUE },
 ) {
     var scrolls = 0
         private set
@@ -56,7 +56,7 @@ class ListWalker<C>(
             }
             val here = screen.cards(allowCut)
             if (here.any(isOpen)) finished = 0 else if (here.isNotEmpty()) finished++
-            if (finished >= maxFinished) return
+            if (finished >= maxFinished()) return
             if (enough() || allowCut || screen.endVisible() || scrolls >= maxScrolls) return
             if (screen.scroll()) {
                 scrolls++
