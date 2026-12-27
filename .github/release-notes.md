@@ -1,11 +1,7 @@
-## Kurir Companion v0.6.7 – delivered Shopee orders
+## Kurir Companion v0.6.8 – several orders in one parcel
 
 ### 🐛 Fixed
-- **Delivered Shopee orders stayed "out for delivery"** – Shopee keeps a delivered order in *To Receive* and only changes its label to "Delivered". The app skipped exactly these cards. It now reads them once, with the delivery time and the last scans.
-- **Orders missed in landscape** – the list moved too far per scroll and some cards were never completely on screen. The scroll distance now fits the cards.
-
-### ✨ New
-- When an order has left *To Receive* because **Order Received** was pressed, the app looks it up in *Completed* and reports it as delivered.
+- **Lazada orders that share a parcel** – Lazada sometimes puts orders from different sellers into one parcel. The app then took the second order for the first one and reported nothing for it. Each order is now recognised on its own.
 
 ### ℹ️ Good to know
 - Works best with Kurir v1.0.0b16 or newer in Home Assistant.

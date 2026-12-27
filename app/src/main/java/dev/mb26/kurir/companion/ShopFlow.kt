@@ -203,7 +203,8 @@ class ShopFlow(
                 val tns = o.optJSONArray("tracking_numbers") ?: JSONArray()
                 val found = (0 until tns.length()).map { tns.getString(it).uppercase() }
                 wantedOnList.forEachIndexed { i, on -> if (on.isNotEmpty() && on == number) seenWanted.add(i) }
-                wantedTn.forEachIndexed { i, tn -> if (tn.isNotEmpty() && tn in found) seenWanted.add(i) }
+                // Without an order number the parcel tells; with one, another order in the same parcel is still to be read.
+                if (number.isEmpty()) wantedTn.forEachIndexed { i, tn -> if (tn.isNotEmpty() && tn in found) seenWanted.add(i) }
                 if (number.isNotEmpty()) {
                     Prefs.rememberCard(card.identity, number)
                     Prefs.cacheCard(card.sig, forLater(o, card))
@@ -602,7 +603,7 @@ class ShopFlow(
         var detailLines = Nodes.lines(root())
         var orderNo: String? = null
         if (pkg == Prefs.LAZADA) {
-            orderNo = lazadaOrderNumber(detailLines)
+            orderNo = lazadaOrderNumber(detailLines, card)
             // The Lazada delivery detail is the tracking page itself; its timeline continues below the first screen.
             // "Order received" is its oldest entry: no need to scroll when it is on screen.
             val more = if (detailLines.none { it == "Order received" } && scrollForward()) Nodes.lines(root()) else emptyList()
@@ -631,14 +632,13 @@ class ShopFlow(
      * the number Home Assistant cannot tell which order the page belongs to. The order page is opened once
      * per parcel (the number is remembered), and only the number is taken from it.
      */
-    private fun lazadaOrderNumber(lines: List<String>): String? {
+    private fun lazadaOrderNumber(lines: List<String>, card: Card): String? {
         val text = lines.joinToString("\n")
         ORDER_NO_LABELED.find(text)?.let { return it.groupValues[1] }
         val parcel = Extract.tracking(text).firstOrNull()?.uppercase()
         if (parcel != null) {
-            val i = wantedTn.indexOf(parcel)
-            if (i >= 0) wantedOnList[i].ifEmpty { null }?.let { return it }
-            Prefs.orderOf(parcel)?.let { return it }
+            val orders = wantedOnList.filterIndexed { i, _ -> wantedTn[i] == parcel } + Prefs.ordersOfParcel(parcel)
+            CardText.orderFor(orders, Prefs.ordersOfCard(card.identity))?.let { return it }
         }
         val button = Nodes.findText(root(), "View Order") ?: return null
         val screen = root() ?: return null

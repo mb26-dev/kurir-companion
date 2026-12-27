@@ -64,6 +64,22 @@ class CardTextTest {
         assertTrue(CardText.scrollStep(1334, 1300) >= 200)
     }
 
+    @Test fun twoOrdersInOneParcel() {
+        // Lazada, 27 Dec 2026: lamp and cable of two sellers travel in parcel TH65019GX2703H0.
+        val lamp = "1144424107096610"
+        val cable = "1144415573096610"
+        // Only the lamp is known for the parcel: the cable's page must not be taken for the lamp.
+        assertNull(CardText.orderFor(listOf(lamp), listOf(cable)))
+        assertNull(CardText.orderFor(listOf(lamp), emptyList()))
+        // Both are known: each card finds its own order.
+        assertEquals(cable, CardText.orderFor(listOf(lamp, cable), listOf(cable)))
+        assertEquals(lamp, CardText.orderFor(listOf(lamp, cable), listOf(lamp)))
+        // The same product ordered twice, each in its own parcel.
+        assertEquals("2", CardText.orderFor(listOf("2"), listOf("1", "2")))
+        // Twice in one parcel: the order page has to tell.
+        assertNull(CardText.orderFor(listOf("1", "2"), listOf("1", "2")))
+    }
+
     @Test fun moreThanOneItem() {
         val c = card("LESTPRO | To Receive | Round Head Nut | M2.5x6x6 (10 units) | x4 | ฿10 | View More | Total 5 items | : | ฿52 | Expected delivery: 27 Dec | Parcel has arrived at the sorting center")!!
         assertEquals("LESTPRO | To Receive | Round Head Nut | M2.5x6x6 (10 units) | x4 | ฿10 | Total 5 items | : | ฿52", c.identity)

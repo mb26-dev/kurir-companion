@@ -45,6 +45,13 @@ object CardText {
         return (list - card).coerceIn(minOf(200, list / 4), list * 3 / 4)
     }
 
+    /**
+     * The order behind a delivery page that names only its parcel, null when it is not certain. One parcel can hold
+     * several orders, so the number counts only when it is also known for the product on the card.
+     */
+    fun orderFor(ordersOfParcel: List<String>, ordersOfCard: List<String>): String? =
+        ordersOfParcel.filter { it.isNotEmpty() && it in ordersOfCard }.distinct().singleOrNull()
+
     /** The parcel is with the driver: the page may show a live map, so it is read every time. */
     fun isLive(card: String): Boolean = LIVE.containsMatchIn(card)
 

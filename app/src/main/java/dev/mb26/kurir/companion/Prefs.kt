@@ -76,12 +76,12 @@ object Prefs {
         get() = p.getString("last_lazada", "") ?: ""
         set(v) = p.edit().putString("last_lazada", v).apply()
 
-    /** Lazada order number of a parcel, read once behind "View Order" (the last 60 parcels). */
-    fun orderOf(parcel: String): String? =
-        parcelOrders().firstOrNull { it.startsWith("$parcel=") }?.substringAfter('=')
+    /** Lazada order numbers of a parcel, read once behind "View Order" (the last 60). One parcel can hold several orders. */
+    fun ordersOfParcel(parcel: String): List<String> =
+        parcelOrders().filter { it.startsWith("$parcel=") }.map { it.substringAfter('=') }
 
     fun rememberOrder(parcel: String, order: String) {
-        val all = parcelOrders().filter { !it.startsWith("$parcel=") } + "$parcel=$order"
+        val all = parcelOrders().filter { it != "$parcel=$order" } + "$parcel=$order"
         p.edit().putString("parcel_orders", all.takeLast(60).joinToString(",")).apply()
     }
 
