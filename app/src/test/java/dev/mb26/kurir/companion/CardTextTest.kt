@@ -71,6 +71,11 @@ class CardTextTest {
         // The button in the app names none: every delivered order counts, Home Assistant knows which one is open.
         assertTrue(CardText.reportDelivered(known = listOf("C"), wanted = emptySet()))
         assertTrue(CardText.reportDelivered(known = emptyList(), wanted = setOf("A")))
+        // Yesterday's delivery is done: the button does not open it again.
+        assertFalse(CardText.reportDelivered(known = listOf("C"), wanted = emptySet(), done = setOf("C")))
+        assertTrue(CardText.reportDelivered(known = listOf("C", "D"), wanted = emptySet(), done = setOf("C")))
+        // Home Assistant still waits for it: report it once more.
+        assertTrue(CardText.reportDelivered(known = listOf("A"), wanted = setOf("A"), done = setOf("A")))
     }
 
     @Test fun twoOrdersInOneParcel() {

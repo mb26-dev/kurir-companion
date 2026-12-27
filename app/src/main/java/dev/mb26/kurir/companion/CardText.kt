@@ -54,10 +54,11 @@ object CardText {
 
     /**
      * Whether a delivered card has news for Home Assistant. [known]: orders seen behind this card before, [wanted]:
-     * open orders in Home Assistant, empty when the sync was started in the app and nobody named them.
+     * open orders in Home Assistant, empty when the sync was started in the app and nobody named them, [done]:
+     * deliveries that have been reported already.
      */
-    fun reportDelivered(known: List<String>, wanted: Set<String>): Boolean =
-        known.isEmpty() || wanted.isEmpty() || known.any { it in wanted }
+    fun reportDelivered(known: List<String>, wanted: Set<String>, done: Set<String> = emptySet()): Boolean =
+        known.isEmpty() || known.any { it in wanted } || (wanted.isEmpty() && known.any { it !in done })
 
     /** The parcel is with the driver: the page may show a live map, so it is read every time. */
     fun isLive(card: String): Boolean = LIVE.containsMatchIn(card)

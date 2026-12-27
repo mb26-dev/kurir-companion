@@ -169,23 +169,28 @@ class ShopFlow(
                         .put("list_status", "Delivered").put("tracking_numbers", JSONArray())
                 )
             }
+            val done = Prefs.reportedDeliveries()
             // A delivered Shopee order Home Assistant still waits for (or one never read before) is opened once.
             val arrived = pkg == Prefs.SHOPEE && card.closed == "delivered" &&
-                CardText.reportDelivered(known, wantedOn) && (known.isNotEmpty() || shopeeTab != COMPLETED)
+                CardText.reportDelivered(known, wantedOn, done) && (known.isNotEmpty() || shopeeTab != COMPLETED)
             if (card.closed != null && !arrived) {
                 seenWanted.addAll(hits)
-                if (card.closed == "delivered" && known.size == 1 && CardText.reportDelivered(known, wantedOn)) {
+                if (card.closed == "delivered" && known.size == 1 && CardText.reportDelivered(known, wantedOn, done)) {
                     put(
                         JSONObject().put("order_number", known[0]).put("list_entry", card.summary)
                             .put("list_status", "Delivered").put("tracking_numbers", JSONArray())
                     )
+                    Prefs.rememberDelivery(known)
                 }
+                // Home Assistant named its open orders and this one is not among them: it is closed there.
+                if (card.closed == "delivered" && wantedOn.isNotEmpty() && knownWanted.isEmpty()) Prefs.rememberDelivery(known)
                 return@walk CardResult.NOT_OPENED
             }
             val before = Prefs.cachedCard(card.sig, CACHE_MS)
             if (before != null && !(pkg == Prefs.SHOPEE && CardText.isLive(card.sig))) {
                 if (!card.sellerStatus.isNullOrEmpty()) before.put("list_status", card.sellerStatus)
                 if (put(before.put("unchanged", true))) unchanged++
+                if (arrived) Prefs.rememberDelivery(listOf(before.optString("order_number")))
                 seenWanted.addAll(hits)
                 return@walk CardResult.NOT_OPENED
             }
@@ -201,6 +206,7 @@ class ShopFlow(
             if (arrived) o?.put("list_status", "Delivered")
             if (o != null && put(o)) {
                 val number = o.optString("order_number")
+                if (arrived) Prefs.rememberDelivery(listOf(number))
                 val tns = o.optJSONArray("tracking_numbers") ?: JSONArray()
                 val found = (0 until tns.length()).map { tns.getString(it).uppercase() }
                 wantedOnList.forEachIndexed { i, on -> if (on.isNotEmpty() && on == number) seenWanted.add(i) }

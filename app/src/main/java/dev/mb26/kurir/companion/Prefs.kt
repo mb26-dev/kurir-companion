@@ -98,6 +98,17 @@ object Prefs {
         p.edit().putString("receive_orders", all.takeLast(60).joinToString(",")).apply()
     }
 
+    /** Orders whose delivery is known in Home Assistant (the last 100). */
+    fun reportedDeliveries(): Set<String> =
+        (p.getString("reported_deliveries", "") ?: "").split(',').filter { it.isNotEmpty() }.toSet()
+
+    fun rememberDelivery(orders: List<String>) {
+        val new = orders.filter { it.isNotEmpty() }
+        val old = reportedDeliveries()
+        if (new.all { it in old }) return
+        p.edit().putString("reported_deliveries", (old.filter { it !in new } + new).takeLast(100).joinToString(",")).apply()
+    }
+
     private fun receiveOrders(): List<String> =
         (p.getString("receive_orders", "") ?: "").split(',').filter { it.isNotEmpty() }
 
