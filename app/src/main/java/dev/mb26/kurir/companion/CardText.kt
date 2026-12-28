@@ -92,6 +92,62 @@ object CardText {
         }
     }
 
+    private val LZ_BLOCK = Regex("^orderShop_ORDERLOGIC_(\\d{15,16})_")
+
+    /** Order number in the element id of a Lazada order block, null for any other element. */
+    fun lazadaOrder(id: String?): String? = id?.let { LZ_BLOCK.find(it)?.groupValues?.get(1) }
+
+    private val LZ_STATUS = Regex(
+        "(?i)^(to pay|to ship|seller to pack|packed|ready to ship|shipped|in transit|out for delivery|delivered|completed|" +
+            "failed delivery|delivery failed|returned|refunded|cancelled|canceled)$"
+    )
+    private val LZ_CANCELLED = Regex("(?i)^(cancelled|canceled|refunded|returned)$")
+    private val LZ_DATE = Regex("^\\d{1,2} [A-Z][a-z]{2}-\\d{1,2} [A-Z][a-z]{2}\\b")
+    private val LZ_SELLER = Regex("(?i)seller handles the delivery")
+    private val LZ_PROMISE = Regex("(?i)\\s*get by \\d.*$")
+    private val LZ_NO_PRODUCT = Regex("(?i)free returns|warranty|^qty|^total\\b|^refund|^extend confirmation|฿")
+
+    /**
+     * One order block of the Lazada list. [news]: latest event without the promised date, which changes without news.
+     * [entry]: product and event for Home Assistant. [noPage]: there is no delivery page to read, the list says it all.
+     */
+    data class Lazada(
+        val status: String, val news: String, val product: String, val entry: String,
+        val cancelled: Boolean, val delivered: Boolean, val seller: Boolean, val noPage: Boolean,
+    )
+
+    fun isLazadaEvent(s: String): Boolean =
+        LZ_DATE.containsMatchIn(s) || LZ_SELLER.containsMatchIn(s) || noDeliveryPage(s)
+
+    /** [texts]: all texts of the block in reading order, also those that are not on screen yet. */
+    fun lazada(texts: List<String>): Lazada {
+        val rows = texts.map { it.trim() }.filter { it.isNotEmpty() && !isImageName(it) }
+        val status = rows.firstOrNull { LZ_STATUS.matches(it) }.orEmpty()
+        val at = rows.indexOfFirst { isLazadaEvent(it) }
+        val event = rows.getOrNull(at).orEmpty()
+        val from = if (at >= 0) at + 1 else rows.indexOf(status) + 1
+        val products = rows.drop(from).filter { it.length >= 15 && !LZ_NO_PRODUCT.containsMatchIn(it) }.take(8)
+            .ifEmpty { rows.drop(from).filter { !LZ_NO_PRODUCT.containsMatchIn(it) }.take(1) }
+        val seller = LZ_SELLER.containsMatchIn(event)
+        return Lazada(
+            status = status,
+            news = event.replace(LZ_PROMISE, "").trim(),
+            product = products.firstOrNull().orEmpty(),
+            entry = (if (products.isEmpty()) "" else "Product: ${products.joinToString(" / ")} | ") + event.ifEmpty { status },
+            cancelled = LZ_CANCELLED.matches(status),
+            delivered = status.equals("delivered", true) || Regex("(?i)package delivered").containsMatchIn(event),
+            seller = seller,
+            noPage = event.isEmpty() || seller || noDeliveryPage(event),
+        )
+    }
+
+    /** Scheduled syncs run only with this much battery, or on the charger. */
+    const val MIN_BATTERY = 30
+
+    /** Whether a sync that was skipped for low battery is made up for now. */
+    fun catchUp(missed: Boolean, charging: Boolean, battery: Int, hour: Int): Boolean =
+        missed && (charging || battery >= MIN_BATTERY) && hour in 7..18
+
     /** Status label of a Lazada card, "" for anything else that stands above its event row. */
     fun lazadaStatus(above: List<String>): String =
         above.lastOrNull { Regex("(?i)^(to ship|packed|ready to ship|shipped|in transit|out for delivery|delivered)$").matches(it.trim()) }?.trim().orEmpty()

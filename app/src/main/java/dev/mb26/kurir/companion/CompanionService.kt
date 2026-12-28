@@ -49,6 +49,8 @@ class CompanionService : Service(), HaSocket.Listener {
         override fun onReceive(context: Context, intent: Intent) {
             applyLocks()
             publishStatus()
+            // Charging is reported a moment after the plug.
+            handler.postDelayed({ SyncRunner.catchUp(applicationContext) }, 10_000)
         }
     }
 
@@ -144,6 +146,7 @@ class CompanionService : Service(), HaSocket.Listener {
         override fun run() {
             publishStatus()
             maybeAutoSync()
+            SyncRunner.catchUp(applicationContext)
             Updater.checkIfDue(applicationContext)
             Ha.flushAsync()
             handler.postDelayed(this, STATUS_INTERVAL)

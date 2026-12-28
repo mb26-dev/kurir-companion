@@ -101,6 +101,65 @@ class CardTextTest {
         assertEquals(CardText.Cancelled.SKIP, CardText.cancelled(known = emptyList(), wanted = setOf("NEW"), nameMatches = false))
     }
 
+    @Test fun lazadaOrderNumberIsInTheList() {
+        // Lazada, 28 Dec 2026: element ids of the order list.
+        assertEquals("1145014509596610", CardText.lazadaOrder("orderShop_ORDERLOGIC_1145014509596610_2505943_FO048213576544769"))
+        assertNull(CardText.lazadaOrder("orderDeliveryInfo_OrderList_ORDERLOGIC_1145014509596610_2505943_FO048213576544769"))
+        assertNull(CardText.lazadaOrder("TO_RECEIVE"))
+        assertNull(CardText.lazadaOrder(null))
+    }
+
+    private val oil = "\u3000\u3000 Pari 100% Genuine Salmon Oil, Premium Quality, for Dogs and Cats"
+    private fun block(status: String, event: String?, product: String = oil) = CardText.lazada(
+        listOfNotNull(
+            "58eb1a60eb155faeaacb8869e99a5a6e-60-60", "PR. salmon oil for pet 0834649365", status,
+            "O1CN01FWDyEK1WJnI5tJ7qK_!!6000000002768-2-tps-96-96", event,
+            "aecf9ff5b7d6183a4c85393b19b0a288.jpg_240x240q75.jpg_", product, "250 ml",
+            "30 Days Free Returns1 Month Warranty by Seller", "฿369.00", "Qty:1", "Total(1 Item):฿249.00",
+        )
+    )
+
+    @Test fun lazadaBlock() {
+        val c = block("Packed", "28 Dec-28 Dec Order will be handed over to [Flash TH TAP] soonGet by 30 Dec-02 Jan")
+        assertEquals("Packed", c.status)
+        assertEquals("28 Dec-28 Dec Order will be handed over to [Flash TH TAP] soon", c.news)
+        assertEquals("Pari 100% Genuine Salmon Oil, Premium Quality, for Dogs and Cats", c.product)
+        assertEquals("Product: ${c.product} | 28 Dec-28 Dec Order will be handed over to [Flash TH TAP] soonGet by 30 Dec-02 Jan", c.entry)
+        assertFalse(c.cancelled || c.delivered || c.noPage)
+    }
+
+    @Test fun lazadaPromisedDateIsNoNews() {
+        val a = block("In Transit", "28 Dec-28 Dec Package has arrived at the delivery facility!Get by 28 Dec-29 Dec")
+        val b = block("In Transit", "28 Dec-28 Dec Package has arrived at the delivery facility!Get by 28 Dec")
+        assertEquals(a.news, b.news)
+    }
+
+    @Test fun lazadaBlocksWithoutDeliveryPage() {
+        assertTrue(block("Seller to Pack", "Get by 30 Dec-02 Jan").noPage)
+        assertTrue(block("Seller to Pack", "Get by 05 Jan").noPage)
+        val s = block("In Transit", "Seller handles the delivery for your order. Contact seller for more delivery details.")
+        assertTrue(s.noPage && s.seller)
+        assertTrue(block("To ship", null).noPage)
+    }
+
+    @Test fun lazadaFinishedBlocks() {
+        assertTrue(block("Delivered", "27 Dec-27 Dec Package delivered!").delivered)
+        assertTrue(block("Cancelled", null).cancelled)
+        assertFalse(block("Cancelled", null).delivered)
+        // "Refund completed" on one product does not cancel the whole order.
+        assertFalse(block("In Transit", "27 Dec-27 Dec Departed", "Refund completed").cancelled)
+    }
+
+    @Test fun missedSyncIsMadeUpOnTheCharger() {
+        assertTrue(CardText.catchUp(missed = true, charging = true, battery = 19, hour = 14))
+        assertTrue(CardText.catchUp(missed = true, charging = false, battery = 30, hour = 14))
+        assertFalse(CardText.catchUp(missed = true, charging = false, battery = 29, hour = 14))
+        assertFalse(CardText.catchUp(missed = false, charging = true, battery = 80, hour = 14))
+        // The tablet stays dark in the evening and at night.
+        assertFalse(CardText.catchUp(missed = true, charging = true, battery = 80, hour = 19))
+        assertFalse(CardText.catchUp(missed = true, charging = true, battery = 80, hour = 6))
+    }
+
     @Test fun twoOrdersInOneParcel() {
         // Lazada, 27 Dec 2026: lamp and cable of two sellers travel in parcel TH65019GX2703H0.
         val lamp = "1144424107096610"

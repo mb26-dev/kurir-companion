@@ -26,8 +26,8 @@ object SyncRunner {
     /** Longest wait for the tablet to become idle before a scheduled sync is skipped. */
     private const val MAX_WAIT_MS = 45 * 60 * 1000L
     private const val POLL_MS = 20_000L
-    /** Below this battery level (and not charging) scheduled syncs are skipped, so the tablet never runs empty. */
-    private const val MIN_BATTERY = 30
+    /** Syncs skipped for low battery (below [CardText.MIN_BATTERY], not charging), by shop app: made up for later. */
+    private val missed = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     /** A screen that is still on this soon after our own lock is still going off: treat it as off. */
     private const val LOCK_SETTLE_MS = 30_000L
 
@@ -63,6 +63,21 @@ object SyncRunner {
             } finally {
                 queued.remove(pkg)
             }
+        }
+    }
+
+    /** Makes up for syncs that were skipped for low battery, as soon as the tablet charges or has enough battery again. */
+    fun catchUp(ctx: Context) {
+        val bm = ctx.getSystemService(BatteryManager::class.java)
+        val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        // What was missed in the evening is read by the first sync of the next day.
+        if (hour !in 7..18) missed.clear()
+        if (!CardText.catchUp(missed.isNotEmpty(), bm.isCharging, level, hour)) return
+        for (pkg in missed.keys.toList()) {
+            val sync = missed.remove(pkg) ?: continue
+            EventLog.add("Making up for the skipped ${Prefs.shopOf(pkg)} sync (battery $level %)")
+            sync()
         }
     }
 
@@ -116,7 +131,8 @@ object SyncRunner {
         try {
             val bm = ctx.getSystemService(BatteryManager::class.java)
             val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            if (!force && !bm.isCharging && level in 0 until MIN_BATTERY) {
+            if (!force && !bm.isCharging && level in 0 until CardText.MIN_BATTERY) {
+                missed[pkg] = { request(ctx, pkg, rid, details, false, wanted, discover) }
                 val msg = "skipped: battery $level %"
                 lastResult = "$shop $msg"
                 EventLog.add("Sync $shop $msg")
@@ -147,6 +163,7 @@ object SyncRunner {
     }
 
     private fun runSyncNow(ctx: Context, pkg: String, shop: String, rid: String, details: Boolean, wanted: List<String>, discover: Boolean) {
+        missed.remove(pkg)
         val t0 = System.currentTimeMillis()
         val res = JSONObject().put("shop", shop).put("request_id", rid).put("started", Time.iso(t0))
         var lock: PowerManager.WakeLock? = null
