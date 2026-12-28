@@ -78,6 +78,29 @@ class CardTextTest {
         assertTrue(CardText.reportDelivered(known = listOf("A"), wanted = setOf("A"), done = setOf("A")))
     }
 
+    @Test fun imageNamesAreNoProducts() {
+        // Lazada, 28 Dec 2026: the picture above the salmon oil.
+        assertTrue(CardText.isImageName("e579c5b3-98d8-42b3-8ca5-aaddbfef1878_ALL-104-52"))
+        assertTrue(CardText.isImageName("149ed0eabff616955a7aba5cd9aa8d7f-168-52"))
+        assertTrue(CardText.isImageName("S2df4f5b06ac945fb91cf3103b7ab5e5aA.jpg_240x240q75.jpg_"))
+        assertFalse(CardText.isImageName("Pari 100% Genuine Salmon Oil, Premium Quality"))
+    }
+
+    @Test fun newOrderHasNoDeliveryPage() {
+        // Lazada, 28 Dec 2026: "Seller to Pack" shows only the promised date, a tap on it does nothing.
+        assertTrue(CardText.noDeliveryPage("Get by 30 Dec-02 Jan"))
+        assertFalse(CardText.noDeliveryPage("26 Dec-26 Dec Departed from Logistics FacilityGet by 29 Dec-04 Jan"))
+        assertFalse(CardText.noDeliveryPage("Seller handles the delivery for your order. Contact seller for more delivery details."))
+    }
+
+    @Test fun cancelledCardIsReadOnce() {
+        // The old cancelled order has the same product as the new open one.
+        assertEquals(CardText.Cancelled.OPEN, CardText.cancelled(known = emptyList(), wanted = setOf("NEW"), nameMatches = true))
+        assertEquals(CardText.Cancelled.SKIP, CardText.cancelled(known = listOf("OLD"), wanted = setOf("NEW"), nameMatches = true))
+        assertEquals(CardText.Cancelled.REPORT, CardText.cancelled(known = listOf("OLD"), wanted = setOf("OLD"), nameMatches = true))
+        assertEquals(CardText.Cancelled.SKIP, CardText.cancelled(known = emptyList(), wanted = setOf("NEW"), nameMatches = false))
+    }
+
     @Test fun twoOrdersInOneParcel() {
         // Lazada, 27 Dec 2026: lamp and cable of two sellers travel in parcel TH65019GX2703H0.
         val lamp = "1144424107096610"

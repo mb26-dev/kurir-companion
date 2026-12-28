@@ -60,6 +60,23 @@ object CardText {
     fun reportDelivered(known: List<String>, wanted: Set<String>, done: Set<String> = emptySet()): Boolean =
         known.isEmpty() || known.any { it in wanted } || (wanted.isEmpty() && known.any { it !in done })
 
+    /** File names of pictures that the shop apps expose as text. */
+    private val IMAGE = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+    fun isImageName(s: String): Boolean = IMAGE.containsMatchIn(s.trim())
+
+    /** Event row of a Lazada card that names only the promised date: the seller has not packed the order yet. */
+    fun noDeliveryPage(event: String): Boolean = event.trim().startsWith("Get by", true)
+
+    enum class Cancelled { OPEN, REPORT, SKIP }
+
+    /** What to do with a cancelled card. [known]: its order numbers when it has been read before; it is opened only once. */
+    fun cancelled(known: List<String>, wanted: Set<String>, nameMatches: Boolean): Cancelled = when {
+        known.any { it in wanted } -> Cancelled.REPORT
+        known.isEmpty() && nameMatches -> Cancelled.OPEN
+        else -> Cancelled.SKIP
+    }
+
     /** The parcel is with the driver: the page may show a live map, so it is read every time. */
     fun isLive(card: String): Boolean = LIVE.containsMatchIn(card)
 

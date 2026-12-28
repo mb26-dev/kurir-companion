@@ -45,6 +45,8 @@ class ShopFlow(
         /** A card is opened again after this time even when its text has not changed. */
         private const val CACHE_MS = 20 * 60 * 60 * 1000L
         const val SIG_PRODUCT = " || product: "
+        /** [Card.closed] of a cancelled or refunded order. */
+        const val CANCELLED_CARD = "cancelled"
         const val TN_MARK = " #TN:"
         /** Since 0.5.0 Home Assistant also sends the order number: "name #ON:<order number> #TN:<tracking number>". */
         const val ON_MARK = " #ON:"
@@ -73,8 +75,6 @@ class ShopFlow(
             "(?i)delivered on|package delivered|parcel (has been )?(successfully )?delivered|order (has been )?delivered|" +
                 "delivered successfully|ส่งพัสดุเรียบร้อยแล้ว|จัดส่งสำเร็จ|ได้รับสินค้าแล้ว"
         )
-        /** Image file names that Shopee/Lazada expose as node text (not product names). */
-        val IMAGE_NAME = Regex("(?i)^O1CN|!!|-tps-|\\.(jpe?g|png|webp|gif)(_\\S*)?$|^[0-9a-f]{24,}")
         val STOP_WORDS = setOf(
             "with", "for", "and", "the", "brand", "pcs", "set", "smart", "new", "free", "returns", "days", "qty",
             "total", "item", "items", "order", "shop", "official", "store", "mall", "delivered", "transit", "package",
@@ -91,10 +91,6 @@ class ShopFlow(
         )
     }
 
-    /** Position in the list (scrolls from the top). */
-    private var curPage = 0
-    /** Open orders found in a cancelled/refunded Lazada block: wanted index -> (page, product text to tap). */
-    private val closedHits = LinkedHashMap<Int, Pair<Int, String>>()
     /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
     private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
@@ -124,6 +120,8 @@ class ShopFlow(
         // it is new or its text (latest event, delivery date) has changed since it was read.
         val pages = JSONArray()
         val orders = JSONArray()
+        // Cancelled Lazada orders that Home Assistant still lists as open, with the order number from their page.
+        val closedItems = JSONArray()
         val seenOrders = HashSet<String>()
         var opened = 0
         var unchanged = 0
@@ -131,8 +129,8 @@ class ShopFlow(
         val screen = object : ListScreen<Card> {
             override fun cards(allowCut: Boolean) = root()?.let { findCards(it, allowCut) } ?: emptyList()
             override fun endVisible() = atEnd()
-            override fun scroll() = scrollForward(list = true).also { if (it) curPage++ }
-            override fun reopen() = resetList().also { curPage = 0 }
+            override fun scroll() = scrollForward(list = true)
+            override fun reopen() = resetList()
         }
         // Lazada's list goes on with the whole order history, newest first: stop once it shows finished orders only.
         val walker = ListWalker(
@@ -155,6 +153,27 @@ class ShopFlow(
             },
         ) { card ->
             val known = Prefs.ordersOfCard(card.identity)
+            if (card.closed == CANCELLED_CARD) {
+                fun report(number: String) {
+                    val i = wantedOnList.indexOf(number)
+                    if (i < 0 || !seenWanted.add(i)) return
+                    closedItems.put(JSONObject().put("open_item", wanted[i]).put("order_number", number).put("state", "Cancelled"))
+                }
+                when (CardText.cancelled(known, wantedOn, wantedIdx(card.summary).isNotEmpty())) {
+                    CardText.Cancelled.REPORT -> known.forEach(::report)
+                    CardText.Cancelled.OPEN -> if (details && opened < maxOrders) {
+                        opened++
+                        val number = cancelledOrder(card)
+                        if (number != null) {
+                            Prefs.rememberCard(card.identity, number)
+                            report(number)
+                        }
+                        return@walk if (backToList()) CardResult.BACK_ON_LIST else CardResult.LIST_LOST
+                    }
+                    CardText.Cancelled.SKIP -> {}
+                }
+                return@walk CardResult.NOT_OPENED
+            }
             val knownWanted = known.filter { it in wantedOn }
             val hits = if (known.isNotEmpty()) knownWanted.map { wantedOnList.indexOf(it) }.toSet() else wantedIdx(card.summary)
             fun put(o: JSONObject): Boolean {
@@ -235,11 +254,6 @@ class ShopFlow(
             }
             Prefs.rememberReceive((0 until orders.length()).map { orders.getJSONObject(it).optString("order_number") })
         }
-
-        // Afterwards: cancelled Lazada orders that HA still lists as open. The order number on their detail page
-        // tells Home Assistant exactly which entry is cancelled (no name guessing, e.g. after a reorder).
-        val closedItems = JSONArray()
-        if (pkg == Prefs.LAZADA && closedHits.isNotEmpty()) readCancelled(closedItems)
 
         val listText = StringBuilder()
         for (i in 0 until pages.length()) {
@@ -408,6 +422,10 @@ class ShopFlow(
         val sellerStatus: String? = null,
         /** A row with the product, not the shop's name above it (that one opens the shop). */
         val productRow: Boolean = true,
+        /** Lazada: the product below the event row; it opens the order page. */
+        val product: AccessibilityNodeInfo? = null,
+        /** Lazada: status label of the card ("To Ship"). */
+        val status: String = "",
     )
 
     private fun findCards(r: AccessibilityNodeInfo, allowCut: Boolean = false): List<Card> {
@@ -415,7 +433,7 @@ class ShopFlow(
         val texts = Nodes.all(r, 400) { n ->
             n.isVisibleToUser && (n.text?.toString()?.trim()?.length ?: 0) >= 15 &&
                 !(n.text?.toString() ?: "").contains("฿") &&
-                !IMAGE_NAME.containsMatchIn(n.text?.toString()?.trim() ?: "")
+                !CardText.isImageName(n.text?.toString().orEmpty())
         }
         val out = ArrayList<Card>()
         val usedTargets = HashSet<String>()
@@ -427,26 +445,21 @@ class ShopFlow(
             else (Nodes.scrollable(r)?.let { Nodes.bounds(it).bottom } ?: screen.bottom) - 6
         fun rej(k: String) { why[k] = (why[k] ?: 0) + 1 }
         if (pkg == Prefs.LAZADA && wanted.isNotEmpty()) {
-            // Cancelled / refunded Lazada orders have no event row, so they never become cards. Their product
-            // rows still count as "found", otherwise one closed order keeps the whole list being searched.
+            // Cancelled Lazada orders have no event row: their product row stands for the card.
             val visible = Nodes.all(r, 400) { n -> n.isVisibleToUser && !(n.text?.toString().isNullOrBlank()) }
             visible.forEachIndexed { i, n ->
-                if (!CLOSED.containsMatchIn(n.text.toString())) return@forEachIndexed
-                val block = visible.drop(i + 1).map { it.text.toString().trim() }
-                    .takeWhile { !it.startsWith("Total") && !isLzEvent(it) }
-                    .filter { !IMAGE_NAME.containsMatchIn(it) }
-                    .take(8)
-                val hits = wantedIdx(block.joinToString(" "))
-                val anchor = block.firstOrNull {
-                    it.length >= 4 && !CLOSED.containsMatchIn(it) && !it.contains("฿") &&
-                        !LZ_MESSAGE.containsMatchIn(it) && !QTY.containsMatchIn(it)
-                }
-                if (anchor != null && CANCELLED.containsMatchIn(n.text.toString())) {
-                    hits.forEach { closedHits.putIfAbsent(it, curPage to anchor) }
-                }
-                if (hits.isNotEmpty() && seenWanted.addAll(hits)) {
-                    EventLog.add("Closed in the shop (${n.text.toString().take(20)}): ${hits.joinToString(" / ") { wanted[it].take(40) }}")
-                }
+                if (!CANCELLED.containsMatchIn(n.text.toString()) || n.text.length > 25) return@forEachIndexed
+                val anchor = visible.drop(i + 1)
+                    .takeWhile { val v = it.text.toString().trim(); !v.startsWith("Total") && !isLzEvent(v) }
+                    .take(12)
+                    .firstOrNull {
+                        val v = it.text.toString().trim()
+                        v.length >= 4 && !CardText.isImageName(v) && !CLOSED.containsMatchIn(v) && !v.contains("฿") &&
+                            !LZ_MESSAGE.containsMatchIn(v) && !QTY.containsMatchIn(v)
+                    } ?: return@forEachIndexed
+                val product = anchor.text.toString().trim()
+                val id = "$CANCELLED_CARD | $product"
+                out.add(Card(id, id, anchor, anchor, product, CANCELLED_CARD))
             }
         }
         for (t in texts) {
@@ -482,6 +495,7 @@ class ShopFlow(
             var sig = "$summary$SIG_PRODUCT"
             var identity = ""
             var sellerStatus: String? = null
+            var product: AccessibilityNodeInfo? = null
             if (pkg == Prefs.SHOPEE) {
                 // The clickable row is the whole card or only its product row; then the card is its parent.
                 val own = CardText.shopee(summaryLines, shopeeTab)
@@ -504,11 +518,12 @@ class ShopFlow(
                     .takeWhile { !isLzEvent(it.text?.toString().orEmpty()) }
                     .filter {
                         val v = it.text?.toString()?.trim().orEmpty()
-                        v.length >= 15 && !IMAGE_NAME.containsMatchIn(v) && !LZ_MESSAGE.containsMatchIn(v)
+                        v.length >= 15 && !CardText.isImageName(v) && !LZ_MESSAGE.containsMatchIn(v)
                     }
                     .take(8)
                     .toList()
                 val products = rows.map { it.text.toString().trim() }
+                product = rows.firstOrNull()
                 if (products.isEmpty()) {
                     // Only the event row is on screen: the next screen shows the card with its product.
                     if (!allowCut) { rej("cut"); continue }
@@ -530,7 +545,8 @@ class ShopFlow(
             if ((closed == null || pkg == Prefs.SHOPEE && closed == "delivered") && !Safety.isSafe(target)) { rej("unsafe"); continue }
             usedTargets.add(key)
             val tap = if (sellerStatus != null) target else t
-            out.add(Card(sig, identity, target, tap, label, closed, sellerStatus, QTY.containsMatchIn(summary)))
+            val status = if (pkg == Prefs.LAZADA) statusAbove(r, t) else ""
+            out.add(Card(sig, identity, target, tap, label, closed, sellerStatus, QTY.containsMatchIn(summary), product, status))
         }
         EventLog.add("Cards: ${texts.size} texts, ${out.size} ok, skipped $why")
         // One card per order: prefer the product row over the shop header of the same order.
@@ -567,44 +583,37 @@ class ShopFlow(
         remove("map_url")
     }
 
-    private fun readCancelled(out: JSONArray) {
-        for ((idx, pa) in closedHits.entries.take(3)) {
-            val (page, anchor) = pa
-            if (!resetList()) return
-            var p = 0
-            while (p < page && scrollForward()) p++
-            fun findAnchor() = Nodes.find(root()) { it.isVisibleToUser && it.text?.toString()?.trim() == anchor }
-            var node = findAnchor()
-            if (node == null && scrollForward()) node = findAnchor()
-            if (node == null) { EventLog.add("Cancelled order not found again: ${anchor.take(40)}"); continue }
-            val before = hashNow()
-            if (!a.tapCenter(node)) continue
-            if (!Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }) {
-                EventLog.add("Cancelled order did not open: ${anchor.take(40)}")
-                continue
-            }
-            settle(6000)
-            var lines = Nodes.lines(root())
-            if (LZ_ORDER_NO.find(lines.joinToString(" ")) == null && scrollForward()) lines = lines + Nodes.lines(root())
-            val text = lines.joinToString(" ")
-            val orderNo = LZ_ORDER_NO.find(text)?.groupValues?.get(1)
-            val state = if (CANCELLED.containsMatchIn(text)) "Cancelled" else ""
-            EventLog.add("Cancelled order ${orderNo ?: "(no order number)"} ${state.ifEmpty { "(state not shown)" }}: ${wanted[idx].take(40)}")
-            if (orderNo != null && state.isNotEmpty()) {
-                out.put(JSONObject().put("open_item", wanted[idx]).put("order_number", orderNo).put("state", state))
-            }
-            backToList()
+    /** Order number of a cancelled Lazada card from its order page, null when the page does not confirm it. */
+    private fun cancelledOrder(card: Card): String? {
+        val before = hashNow()
+        if (!a.tapCenter(card.textNode)) return null
+        if (!Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }) {
+            EventLog.add("Cancelled order did not open: ${card.summary.take(40)}")
+            return null
         }
+        settle(6000)
+        var text = Nodes.lines(root()).joinToString(" ")
+        if (LZ_ORDER_NO.find(text) == null && scrollForward()) text += " " + Nodes.lines(root()).joinToString(" ")
+        val number = LZ_ORDER_NO.find(text)?.groupValues?.get(1)
+        val sure = CANCELLED.containsMatchIn(text)
+        EventLog.add("Cancelled order ${number ?: "(no order number)"}${if (sure) "" else " (state not shown)"}: ${card.summary.take(40)}")
+        return number?.takeIf { sure }
     }
 
     private fun openOrder(card: Card): JSONObject? {
+        if (pkg == Prefs.LAZADA && card.product != null && CardText.noDeliveryPage(card.sig)) return orderPage(card)
         val before = hashNow()
         // Web page rows (Lazada 8.13+) are not clickable nodes: a tap on the row opens them.
         var clicked = if (card.target.isClickable) card.target.performAction(AccessibilityNodeInfo.ACTION_CLICK) else false
         if (!clicked) clicked = a.tapCenter(card.textNode)
         if (!clicked) { EventLog.add("Could not open: ${card.summary.take(60)}"); return null }
         val moved = Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }
-        if (!moved) { EventLog.add("Order did not open: ${card.summary.take(60)}"); return null }
+        if (!moved) {
+            // An order that is not handed over yet has no delivery page: its order page tells the number.
+            if (card.product != null && card.sellerStatus == null) return orderPage(card)
+            EventLog.add("Order did not open: ${card.summary.take(60)}")
+            return null
+        }
         settle(6000)
         if (card.sellerStatus != null) return sellerOrder(card)
         var detailLines = Nodes.lines(root())
@@ -677,8 +686,40 @@ class ShopFlow(
         return no
     }
 
+    /** A Lazada order without a delivery page: number from its order page, status from the list, no address. */
+    private fun orderPage(card: Card): JSONObject? {
+        val before = hashNow()
+        if (!isList(root()) || !a.tapCenter(card.product ?: return null)) return null
+        if (!Wait.cond(10_000) { val r = root(); r != null && Nodes.hash(r) != before && !isList(r) }) {
+            EventLog.add("Order did not open: ${card.identity.take(60)}")
+            return null
+        }
+        settle(6000)
+        val no = pageNumber()
+        EventLog.add("No delivery page yet (${card.status.ifEmpty { "no status" }}): order ${no ?: "number not found"}")
+        if (no == null) return null
+        return JSONObject()
+            .put("list_entry", card.summary)
+            .put("list_status", card.status)
+            .put("tracking_numbers", JSONArray())
+            .put("order_number", no)
+    }
+
     /** An order the seller delivers himself: only its number and the status from the list, no address. */
     private fun sellerOrder(card: Card): JSONObject? {
+        val no = pageNumber()
+        EventLog.add("Seller delivers (${card.sellerStatus}): order ${no ?: "number not found"}")
+        if (no == null) return null
+        return JSONObject()
+            .put("list_entry", card.summary)
+            .put("list_status", card.sellerStatus)
+            .put("detail_text", "Seller handles the delivery for this order. #$no")
+            .put("tracking_numbers", JSONArray())
+            .put("order_number", no)
+    }
+
+    /** Order number on the open Lazada order page, which may start above it. */
+    private fun pageNumber(): String? {
         fun number(): String? {
             val page = Nodes.lines(root()).joinToString(" ")
             return ORDER_NO_LABELED.find(page)?.groupValues?.get(1)
@@ -690,14 +731,7 @@ class ShopFlow(
             scrolls++
             no = number()
         }
-        EventLog.add("Seller delivers (${card.sellerStatus}): order ${no ?: "number not found"}")
-        if (no == null) return null
-        return JSONObject()
-            .put("list_entry", card.summary)
-            .put("list_status", card.sellerStatus)
-            .put("detail_text", "Seller handles the delivery for this order. #$no")
-            .put("tracking_numbers", JSONArray())
-            .put("order_number", no)
+        return no
     }
 
     private fun openTracking(): String? {

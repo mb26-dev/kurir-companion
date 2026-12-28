@@ -1,7 +1,8 @@
-## Kurir Companion v0.6.10 – finished orders stay closed
+## Kurir Companion v0.6.11 – Lazada list only once
 
 ### 🐛 Fixed
-- **The sync button opened orders that were delivered days ago** – a delivery is now read and reported once, then the order is left alone.
+- **Lazada list was read twice** – when an old cancelled order had the same product as a new open one, the app went through the whole list again on every sync to check it. A cancelled order is now read where it stands in the list, and only once.
+- **New Lazada orders** – an order without a delivery page yet is now read from its order page.
 
 ### ℹ️ Good to know
 - Works best with Kurir v1.0.0b16 or newer in Home Assistant.
