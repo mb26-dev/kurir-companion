@@ -186,6 +186,11 @@ class CardTextTest {
         // Several products push the number below the first screen: there is none to find yet.
         assertNull(CardText.orderNumber("Order Details\nSPX Express\n:\nTH261651115973K\nM3x10 (5 units)\nx1\nReturn/Refund\nOrder Received", wanted))
         assertEquals("2612283FPRFD4C", CardText.orderNumber("Order Total:\n฿53\nOrder ID\n2612283FPRFD4C\nCOPY", emptySet()))
+        // All texts of a page with three products as the tablet holds them, 2026-12-30; the last lines are below the screen.
+        val page = "Order Details\nEstimated delivery date: 30 Dec - 31 Dec\nShipping Information\nSPX Express\n:\nTH2629293777932\n30-12-2026 12:45\n" +
+            "CK MY SHOP\nTEMFLEX 150 black\nx1\n฿16\nOrder Total:\n฿52\nSupport Center\nOrder actions\nRequest for Return/Refund\nContact Seller\n" +
+            "Order ID\n2612283PJC5K6M\nCopy\nPaid by\nCredit / Debit Card\nOrder Time\n28-12-2026 10:21"
+        assertEquals("2612283PJC5K6M", CardText.orderNumber(page, emptySet()))
         // Without its label only a number that Home Assistant waits for counts.
         assertEquals("2612283PJC5K6M", CardText.orderNumber("Order Total:\n฿52\n2612283PJC5K6M\nCopy", wanted))
         assertNull(CardText.orderNumber("Order Total:\n฿52\n2612289ZZZZZZZ\nCopy", wanted))

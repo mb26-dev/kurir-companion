@@ -719,7 +719,11 @@ class ShopFlow(
         val o = JSONObject()
             .put("list_entry", card.summary)
             .put("detail_text", detailLines.joinToString("\n").take(5000))
-        if (pkg == Prefs.SHOPEE) o.put("list_tab", shopeeTab)
+        if (pkg == Prefs.SHOPEE) {
+            o.put("list_tab", shopeeTab)
+            // Before the tracking page is opened: it is another page.
+            orderNo = shopeeOrderNumber()
+        }
         lastMapId = null
         val page = if (pkg == Prefs.LAZADA) detailLines.joinToString("\n") else openTracking()
         val tracking = page?.let { CardText.trackingText(it, java.time.LocalDate.now()) }
@@ -727,7 +731,6 @@ class ShopFlow(
         val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
         o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
             .put("couriers", JSONArray(Extract.couriers(all)))
-        if (pkg == Prefs.SHOPEE) orderNo = shopeeOrderNumber(detailLines, Extract.tracking(all).firstOrNull()?.uppercase(), card)
         (card.order.ifEmpty { null } ?: ORDER_NO_LABELED.find(all)?.groupValues?.get(1) ?: orderNo)?.let { o.put("order_number", it) }
         lastMapId?.let {
             o.put("map_image_id", it).put("map_url", "/api/image/serve/$it/original")
@@ -736,26 +739,17 @@ class ShopFlow(
     }
 
     /**
-     * The order number stands at the end of Shopee's order page, below all products: with several products it is not
-     * on the first screen. Without the number Home Assistant cannot use anything that was read on the page.
+     * The order number stands below all products of Shopee's order page. The page holds it from the start, also when
+     * it is not on screen yet, so nothing has to be scrolled. Without the number Home Assistant cannot use the page.
      */
-    private fun shopeeOrderNumber(lines: List<String>, parcel: String?, card: Card): String? {
-        CardText.orderNumber(lines.joinToString("\n"), wantedOn)?.let { return it }
-        // Read before: parcel and card have to name the same order.
-        if (parcel != null) CardText.orderFor(Prefs.ordersOfParcel(parcel), Prefs.ordersOfCard(card.identity))?.let { return it }
-        // The order page has to be back on screen after its tracking page.
+    private fun shopeeOrderNumber(): String? {
         var no: String? = null
-        var scrolls = 0
-        if (!isList(root())) {
-            no = CardText.orderNumber(Nodes.lines(root()).joinToString("\n"), wantedOn)
-            while (no == null && scrolls < 6 && scrollForward()) {
-                scrolls++
-                no = CardText.orderNumber(Nodes.lines(root()).joinToString("\n"), wantedOn)
-            }
+        Wait.cond(5_000) {
+            val texts = Nodes.all(root(), 700) { !it.text.isNullOrBlank() }.map { it.text.toString().trim() }
+            no = CardText.orderNumber(texts.joinToString("\n"), wantedOn)
+            no != null
         }
-        EventLog.add("Order number below the products: ${no ?: "not found"} ($scrolls scrolls)")
-        if (no == null) EventLog.add("End of the page: ${Nodes.lines(root()).takeLast(12).joinToString(" | ") { it.take(30) }}")
-        if (no != null && parcel != null) Prefs.rememberOrder(parcel, no)
+        EventLog.add("Shopee order number: ${no ?: "not found"}")
         return no
     }
 
