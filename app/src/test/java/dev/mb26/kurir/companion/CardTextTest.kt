@@ -181,6 +181,16 @@ class CardTextTest {
         assertEquals("LESTPRO | To Receive | Round Head Nut | M2.5x6x6 (10 units) | x4 | ฿10 | Total 5 items | : | ฿52", c.identity)
     }
 
+    @Test fun orderNumberOfAShopeePage() {
+        val wanted = setOf("2612283FPRFD4C", "2612283PJC5K6M")
+        // Several products push the number below the first screen: there is none to find yet.
+        assertNull(CardText.orderNumber("Order Details\nSPX Express\n:\nTH261651115973K\nM3x10 (5 units)\nx1\nReturn/Refund\nOrder Received", wanted))
+        assertEquals("2612283FPRFD4C", CardText.orderNumber("Order Total:\n฿53\nOrder ID\n2612283FPRFD4C\nCOPY", emptySet()))
+        // Without its label only a number that Home Assistant waits for counts.
+        assertEquals("2612283PJC5K6M", CardText.orderNumber("Order Total:\n฿52\n2612283PJC5K6M\nCopy", wanted))
+        assertNull(CardText.orderNumber("Order Total:\n฿52\n2612289ZZZZZZZ\nCopy", wanted))
+    }
+
     @Test fun severalCardsAreNoCard() {
         assertNull(card("$meanwell | $meanwell"))
         assertNull(card("My Purchases | To Pay | To Ship | To Receive | $meanwell"))

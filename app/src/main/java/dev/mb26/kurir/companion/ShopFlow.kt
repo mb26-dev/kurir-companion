@@ -727,11 +727,36 @@ class ShopFlow(
         val all = detailLines.joinToString("\n") + "\n" + (tracking ?: "")
         o.put("tracking_numbers", JSONArray(Extract.tracking(all)))
             .put("couriers", JSONArray(Extract.couriers(all)))
+        if (pkg == Prefs.SHOPEE) orderNo = shopeeOrderNumber(detailLines, Extract.tracking(all).firstOrNull()?.uppercase(), card)
         (card.order.ifEmpty { null } ?: ORDER_NO_LABELED.find(all)?.groupValues?.get(1) ?: orderNo)?.let { o.put("order_number", it) }
         lastMapId?.let {
             o.put("map_image_id", it).put("map_url", "/api/image/serve/$it/original")
         }
         return o
+    }
+
+    /**
+     * The order number stands at the end of Shopee's order page, below all products: with several products it is not
+     * on the first screen. Without the number Home Assistant cannot use anything that was read on the page.
+     */
+    private fun shopeeOrderNumber(lines: List<String>, parcel: String?, card: Card): String? {
+        CardText.orderNumber(lines.joinToString("\n"), wantedOn)?.let { return it }
+        // Read before: parcel and card have to name the same order.
+        if (parcel != null) CardText.orderFor(Prefs.ordersOfParcel(parcel), Prefs.ordersOfCard(card.identity))?.let { return it }
+        // The order page has to be back on screen after its tracking page.
+        var no: String? = null
+        var scrolls = 0
+        if (!isList(root())) {
+            no = CardText.orderNumber(Nodes.lines(root()).joinToString("\n"), wantedOn)
+            while (no == null && scrolls < 6 && scrollForward()) {
+                scrolls++
+                no = CardText.orderNumber(Nodes.lines(root()).joinToString("\n"), wantedOn)
+            }
+        }
+        EventLog.add("Order number below the products: ${no ?: "not found"} ($scrolls scrolls)")
+        if (no == null) EventLog.add("End of the page: ${Nodes.lines(root()).takeLast(12).joinToString(" | ") { it.take(30) }}")
+        if (no != null && parcel != null) Prefs.rememberOrder(parcel, no)
+        return no
     }
 
     /**

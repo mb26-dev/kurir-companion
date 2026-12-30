@@ -52,6 +52,15 @@ object CardText {
     fun orderFor(ordersOfParcel: List<String>, ordersOfCard: List<String>): String? =
         ordersOfParcel.filter { it.isNotEmpty() && it in ordersOfCard }.distinct().singleOrNull()
 
+    private val ORDER_NO = Regex(
+        "(?i)(?:order\\s*(?:no\\.?|number|id)|หมายเลขคำสั่งซื้อ|เลขที่คำสั่งซื้อ)\\s*[:#]?\\s*#?([0-9A-Z]{14,20})\\b"
+    )
+
+    /** Order number on an order page: the labelled one, or one of the [wanted] numbers; null when it is not on screen. */
+    fun orderNumber(page: String, wanted: Set<String>): String? =
+        ORDER_NO.find(page)?.groupValues?.get(1)?.uppercase()
+            ?: Regex("\\b[0-9A-Z]{14,20}\\b").findAll(page).map { it.value }.firstOrNull { it in wanted }
+
     /**
      * Whether a delivered card has news for Home Assistant. [known]: orders seen behind this card before, [wanted]:
      * open orders in Home Assistant, empty when the sync was started in the app and nobody named them, [done]:
