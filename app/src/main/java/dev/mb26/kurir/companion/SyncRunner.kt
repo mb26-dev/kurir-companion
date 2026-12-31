@@ -44,6 +44,12 @@ object SyncRunner {
         val requestId: String, val details: Boolean?, val force: Boolean, val wanted: List<String>, val discover: Boolean,
     )
     private val waiting = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    /** What the running sync does, by shop app. */
+    private val active = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    /** Whether [new] asks for something the running sync does not read. The same command again would only repeat it. */
+    private fun adds(new: Job, running: Job?): Boolean =
+        running == null || new.discover && !running.discover || !running.discover && new.wanted.any { it !in running.wanted }
 
     /**
      * Queues a sync. [force] runs it even while the tablet is in use (the buttons in the app do that).
@@ -64,9 +70,11 @@ object SyncRunner {
             if (!queued.add(pkg)) {
                 val old = waiting[pkg]
                 if (old == null) {
-                    EventLog.add("Sync $shop is already running")
+                    val more = adds(job, active[pkg])
+                    if (more) waiting[pkg] = job
+                    EventLog.add("Sync $shop is already running" + if (more) ", the new one follows" else "")
                 } else {
-                    waiting[pkg] = Job(requestId, details, force || old.force, wanted, discover || old.discover)
+                    waiting[pkg] = Job(requestId, details ?: old.details, force || old.force, wanted, discover || old.discover)
                     EventLog.add("Sync $shop already queued, now with the newest orders")
                 }
                 return
@@ -78,10 +86,11 @@ object SyncRunner {
         exec.execute {
             var later: Job? = null
             try {
-                later = runSync(app, pkg)
+                do later = runSync(app, pkg) while (waiting.containsKey(pkg))
             } finally {
                 synchronized(waiting) {
                     waiting.remove(pkg)
+                    active.remove(pkg)
                     queued.remove(pkg)
                 }
                 // Only now: a catch-up that starts at once must not find this one still queued.
@@ -154,6 +163,8 @@ object SyncRunner {
     private fun runSync(ctx: Context, pkg: String): Job? {
         val shop = Prefs.shopOf(pkg)
         fun job() = waiting.getValue(pkg)
+        /** From here on a new command is not for this sync any more. */
+        fun take(): Job = synchronized(waiting) { waiting.remove(pkg)!!.also { active[pkg] = it } }
         fun skip(why: String, error: String) {
             lastResult = "$shop skipped: $why"
             EventLog.add("Sync $shop skipped: $why")
@@ -173,19 +184,20 @@ object SyncRunner {
         // Keeps the CPU running for this sync only, including the wait for an idle tablet.
         val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + SYNC_MS)
         try {
-            tooLow()?.let { skip("battery $it %", "battery low"); return job() }
+            tooLow()?.let { skip("battery $it %", "battery low"); return take() }
             if (!job().force && !waitUntilIdle(ctx, shop)) {
                 skip("tablet in use", "tablet in use")
+                take()
                 return null
             }
             // The wait can take most of an hour.
-            tooLow()?.let { skip("battery $it %", "battery low"); return job() }
+            tooLow()?.let { skip("battery $it %", "battery low"); return take() }
             if (!job().force && java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) !in CardText.SYNC_HOURS) {
                 skip("too late in the day", "too late")
+                take()
                 return null
             }
-            // From here on a new command is not for this sync any more.
-            val now = synchronized(waiting) { waiting.remove(pkg)!! }
+            val now = take()
             runSyncNow(ctx, pkg, shop, now.requestId, now.details ?: Prefs.readDetails, now.wanted, now.discover)
             return null
         } finally {

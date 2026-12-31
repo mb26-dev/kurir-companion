@@ -269,4 +269,24 @@ class CardTextTest {
         assertEquals("2027-01-01T07:03", next("2026-12-31T18:03:00+07:00"))
         assertEquals("2026-12-31T07:03", next("2026-12-31T02:00:00+07:00"))
     }
+
+    @Test fun aPageReadBeforeCountsOnlyForItsOwnOrder() {
+        val none = emptySet<String>()
+        // The only order of this product.
+        assertTrue(CardText.trustCache("A", listOf("A"), setOf("A"), none))
+        // Two open orders with different texts: each keeps what was read, nothing is opened again.
+        assertTrue(CardText.trustCache("A", listOf("A", "B"), setOf("A", "B"), none))
+        assertTrue(CardText.trustCache("B", listOf("A", "B"), setOf("A", "B"), setOf("A")))
+        // Same text twice in one sync: the second card is the other order.
+        assertFalse(CardText.trustCache("A", listOf("A", "B"), setOf("A", "B"), setOf("A")))
+        // A is closed, so a card that still looks like it is B.
+        assertFalse(CardText.trustCache("A", listOf("A", "B"), setOf("B"), none))
+        // Neither is asked for: nothing to find out.
+        assertTrue(CardText.trustCache("A", listOf("A", "B"), none, none))
+    }
+
+    @Test fun productsThatStartLikeAButton() {
+        for (s in listOf("ชำระล้างคราบสกปรก น้ำยาทำความสะอาด", "Extend 3m power cable")) assertFalse(s, CardText.isAction(s))
+        for (s in listOf("ชำระเงิน", "Extend confirmation", "Extend")) assertTrue(s, CardText.isAction(s))
+    }
 }

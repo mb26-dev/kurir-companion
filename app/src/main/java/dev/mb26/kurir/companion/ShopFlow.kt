@@ -94,6 +94,9 @@ class ShopFlow(
     /** Indexes of [wanted] that a card in the list has named (open or already delivered). */
     private val seenWanted = HashSet<Int>()
     private var detailsBroken = false
+    private var scrolled = 0
+    /** Cards cut off at the lower edge while an order with the same text was on screen, with the number of scrolls then. */
+    private val cutTwins = HashMap<String, Int>()
     /** Lazada: orders further down the list, not on screen yet, whose page has news to read. */
     private var newsBelow = 0
     /** Lazada: order pages opened in this sync, by [Card.sig]. */
@@ -133,8 +136,8 @@ class ShopFlow(
         val screen = object : ListScreen<Card> {
             override fun cards(allowCut: Boolean) = root()?.let { findCards(it, allowCut) } ?: emptyList()
             override fun endVisible() = atEnd()
-            override fun scroll() = scrollForward(list = true)
-            override fun reopen() = resetList()
+            override fun scroll() = scrollForward(list = true).also { if (it) scrolled++ }
+            override fun reopen(): Boolean { cutTwins.clear(); return resetList() }
         }
         // Lazada's list goes on with the whole order history, newest first: stop once it shows finished orders only.
         val walker = ListWalker(
@@ -202,8 +205,6 @@ class ShopFlow(
             // A delivered Shopee order Home Assistant still waits for (or one never read before) is opened once.
             val arrived = pkg == Prefs.SHOPEE && card.closed == "delivered" && (known.isNotEmpty() || shopeeTab != COMPLETED) &&
                 (CardText.reportDelivered(known, wantedOn, done) || again)
-            // Several open orders look like this card: only its page tells which one it is.
-            val unclear = pkg == Prefs.SHOPEE && card.closed == null && knownWanted.size > 1
             if (card.closed != null && !arrived) {
                 seenWanted.addAll(hits)
                 // Without a list of open orders, old deliveries that were never on their way in this app are no news.
@@ -226,12 +227,17 @@ class ShopFlow(
                 return@walk CardResult.NOT_OPENED
             }
             val before = Prefs.cachedCard(card.sig, CACHE_MS)
-            if (before != null && !unclear && !(pkg == Prefs.SHOPEE && CardText.isLive(card.sig))) {
+            val number = before?.optString("order_number").orEmpty()
+            val sure = pkg != Prefs.SHOPEE || CardText.trustCache(
+                number, known, wantedOn, (0 until orders.length()).map { orders.getJSONObject(it).optString("order_number") }.toSet()
+            )
+            if (before != null && sure && !(pkg == Prefs.SHOPEE && CardText.isLive(card.sig))) {
                 if (!card.sellerStatus.isNullOrEmpty()) before.put("list_status", card.sellerStatus)
                 if (card.order.isNotEmpty()) before.put("list_entry", card.summary)
                 if (put(before.put("unchanged", true))) unchanged++
-                if (arrived) Prefs.rememberDelivery(listOf(before.optString("order_number")))
-                seenWanted.addAll(hits)
+                if (arrived) Prefs.rememberDelivery(listOf(number))
+                // Only this order has been seen, not another one of the same product.
+                if (number.isEmpty()) seenWanted.addAll(hits) else wantedOnList.forEachIndexed { i, on -> if (on == number) seenWanted.add(i) }
                 return@walk CardResult.NOT_OPENED
             }
             if (!details || opened >= maxOrders) {
@@ -534,6 +540,7 @@ class ShopFlow(
         val out = ArrayList<Card>()
         val usedTargets = HashSet<String>()
         val why = HashMap<String, Int>()
+        val cut = HashSet<String>()
         val end = endTop(r)
         val feedTop = end ?: Int.MAX_VALUE
         // A card that touches the lower edge may hide its last lines; the next screen shows it completely.
@@ -600,7 +607,7 @@ class ShopFlow(
                 val cardLines = if (own != null) summaryLines else parentLines
                 val text = own ?: CardText.shopee(parentLines, shopeeTab)
                 if (text == null) { rej("partial"); continue }
-                if (Nodes.bounds(cardNode).bottom >= lowerEdge) { rej("cut"); continue }
+                if (Nodes.bounds(cardNode).bottom >= lowerEdge) { rej("cut"); cut.add(text.signature); continue }
                 tallest = maxOf(tallest, Nodes.bounds(cardNode).height())
                 range = Nodes.bounds(cardNode).let { it.top to it.bottom }
                 done = if (text.refunded) CANCELLED_CARD else if (text.delivered) "delivered" else null
@@ -650,7 +657,11 @@ class ShopFlow(
         // One card per order: prefer the product row over the shop header of the same order.
         return out.groupBy { it.sig }.values.flatMap { g ->
             // Two orders of the same product have the same text, but each has its own place in the list.
-            val number = if (pkg == Prefs.SHOPEE) CardText.sameTextOrders(g.map { it.range }) else g.map { 0 }
+            var number = if (pkg == Prefs.SHOPEE) CardText.sameTextOrders(g.map { it.range }) else g.map { 0 }
+            val sig = g[0].sig
+            if (sig in cut && sig !in cutTwins) cutTwins[sig] = scrolled
+            // The one that was cut off before is complete now, and the first one has left the screen.
+            if (number.all { it == 0 } && (cutTwins[sig] ?: scrolled) < scrolled) number = number.map { 1 }
             g.indices.groupBy { number[it] }.map { (n, rows) ->
                 val card = g[rows.firstOrNull { g[it].productRow } ?: rows.first()]
                 if (n == 0) card else card.copy(sig = "${card.sig} #${n + 1}")

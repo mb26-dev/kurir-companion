@@ -191,6 +191,17 @@ object CardText {
         return out.toList()
     }
 
+    /**
+     * Whether a page read before still belongs to a card with the same text. Cards do not show their order number, so
+     * two orders of one product can look the same. [cached]: number read before, [known]: all numbers seen behind such
+     * cards, [wanted]: open orders in Home Assistant, [reported]: orders this sync has reported already.
+     */
+    fun trustCache(cached: String, known: List<String>, wanted: Set<String>, reported: Set<String>): Boolean = when {
+        known.size < 2 -> true
+        cached.isEmpty() || cached in reported -> false
+        else -> cached in wanted || known.none { it in wanted }
+    }
+
     /** Nearly all words of a product name of Home Assistant are on the card; single common words are not enough. */
     fun sameProduct(name: Set<String>, card: Set<String>): Boolean =
         name.size >= 2 && name.count { it in card } * 10 >= name.size * 7
@@ -203,8 +214,8 @@ object CardText {
     private val ACTION = Regex(
         "(?i)^\\W*(?:(?:btn|button|icon) )?(?:order received|i have received|confirm\\b|pay now|pay$|proceed to pay|place order|" +
             "buy (?:again|now)|cancel(?: order)?$|cancel order|return ?/ ?refund|request (?:refund|return)|refund$|return$|" +
-            "delete\\b|remove$|checkout|check out|submit\\b|accept$|extend\\b|add to cart|rate(?: now)?$|write review|reorder|" +
-            "ได้รับสินค้า|ยืนยัน|ยกเลิก|คืนเงิน|คืนสินค้า|ชำระ|ซื้ออีกครั้ง)"
+            "delete\\b|remove$|checkout|check out|submit\\b|accept$|extend(?: (?:confirmation|guarantee|receipt|protection|time)|$)|add to cart|rate(?: now)?$|write review|reorder|" +
+            "ได้รับสินค้า|ยืนยัน|ยกเลิก|คืนเงิน|คืนสินค้า|ชำระเงิน|ซื้ออีกครั้ง)"
     )
 
     private fun words(s: String) = s.replace('_', ' ').trim()
