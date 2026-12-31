@@ -1,5 +1,6 @@
 package dev.mb26.kurir.companion
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -27,6 +28,7 @@ class CompanionService : Service(), HaSocket.Listener {
         @Volatile var instance: CompanionService? = null
         private const val NOTIF_ID = 1
         private const val STATUS_INTERVAL = 60_000L
+        private const val ACTION_LINK = "dev.mb26.kurir.companion.LINK_CHECK"
 
         fun start(ctx: Context) {
             try {
@@ -61,6 +63,35 @@ class CompanionService : Service(), HaSocket.Listener {
             val at = Time.iso()
             // The app that comes to the front a moment later is the one that switched the screen on.
             handler.postDelayed({ recordScreenOn(at, busy) }, 3_000)
+        }
+    }
+
+    /** Shortly before Home Assistant's hourly command: the tablet may have slept and lost its connection. */
+    private val linkReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kurir:link").acquire(30_000)
+            socket.check()
+            scheduleLinkCheck()
+        }
+    }
+
+    private fun linkIntent(): PendingIntent = PendingIntent.getBroadcast(
+        this, 2, Intent(ACTION_LINK).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun scheduleLinkCheck() {
+        val am = getSystemService(AlarmManager::class.java)
+        val at = CardText.nextLinkCheck(java.time.ZonedDateTime.now()).toInstant().toEpochMilli()
+        try {
+            // Exact alarms are open to apps without battery optimisation; otherwise some minutes late is fine, too.
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, linkIntent())
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, linkIntent())
+            }
+        } catch (e: Exception) {
+            EventLog.add("Link check not scheduled: ${e.message}")
         }
     }
 
@@ -116,6 +147,13 @@ class CompanionService : Service(), HaSocket.Listener {
         applyLocks()
         socket = HaSocket(this)
         socket.start()
+        val linkFilter = IntentFilter(ACTION_LINK)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(linkReceiver, linkFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(linkReceiver, linkFilter)
+        }
+        scheduleLinkCheck()
         handler.postDelayed(tick, 5_000)
         EventLog.add("Service started")
     }
@@ -128,6 +166,8 @@ class CompanionService : Service(), HaSocket.Listener {
         try {
             unregisterReceiver(powerReceiver)
             unregisterReceiver(screenReceiver)
+            unregisterReceiver(linkReceiver)
+            getSystemService(AlarmManager::class.java).cancel(linkIntent())
         } catch (_: Exception) {
         }
         releaseLocks()
@@ -157,7 +197,7 @@ class CompanionService : Service(), HaSocket.Listener {
         val minutes = Prefs.autoSyncMinutes
         if (minutes <= 0) return
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (hour < 7 || hour >= 22) return
+        if (hour !in CardText.SYNC_HOURS) return
         val now = System.currentTimeMillis()
         if (now - lastAutoSync < minutes * 60_000L) return
         lastAutoSync = now
@@ -225,8 +265,8 @@ class CompanionService : Service(), HaSocket.Listener {
             "sync_shopee" -> SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force, wanted, discover)
             "sync_lazada" -> SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force, wanted, discover)
             "sync_all" -> {
-                SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force)
-                SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force)
+                SyncRunner.request(applicationContext, Prefs.SHOPEE, rid, details, force, wanted, discover)
+                SyncRunner.request(applicationContext, Prefs.LAZADA, rid, details, force, wanted, discover)
             }
             "dump_screen" -> SyncRunner.dump(applicationContext, rid, data.optString("open", ""))
             "ping", "status" -> {

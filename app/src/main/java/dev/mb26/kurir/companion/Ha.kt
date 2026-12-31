@@ -29,25 +29,36 @@ object Ha {
 
     fun init(c: Context) {
         ctx = c.applicationContext
+        // Left over from a process that ended while writing.
+        queueDir().listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
     }
 
     fun configured(): Boolean = Prefs.haUrl.startsWith("http") && Prefs.token.isNotEmpty()
 
     private fun queueDir(): File = File(ctx.filesDir, "queue").apply { mkdirs() }
 
-    fun queueSize(): Int = queueDir().listFiles()?.size ?: 0
+    /** Complete events only: one that is still being written has another ending. */
+    private fun queued(): List<File> = queueDir().listFiles()?.filter { it.name.endsWith(".json") }?.sortedBy { it.name } ?: emptyList()
+
+    fun queueSize(): Int = queued().size
 
     /** Queues a Home Assistant event and sends it as soon as HA is reachable. */
     fun fireEvent(type: String, data: JSONObject) {
         data.put("device", Prefs.deviceName).put("app_version", BuildConfig.VERSION_NAME)
         val name = String.format("%013d_%05d.json", System.currentTimeMillis(), seq.incrementAndGet() % 100000)
         try {
-            File(queueDir(), name).writeText(JSONObject().put("t", type).put("d", data).toString())
+            val part = File(queueDir(), "$name.part")
+            part.writeText(JSONObject().put("t", type).put("d", data).toString())
+            if (!part.renameTo(File(queueDir(), name))) EventLog.add("Queue write failed: $name")
         } catch (e: Exception) {
             EventLog.add("Queue write failed: ${e.message}")
         }
-        val files = queueDir().listFiles()?.sortedBy { it.name } ?: emptyList()
-        if (files.size > MAX_QUEUE) files.take(files.size - MAX_QUEUE).forEach { it.delete() }
+        val files = queued()
+        if (files.size > MAX_QUEUE) {
+            // Results of a sync are the last to go.
+            val sync = files.filter { try { it.readText().contains("\"t\":\"kurir_companion_sync\"") } catch (_: Exception) { false } }.toSet()
+            (files.filter { it !in sync } + sync).take(files.size - MAX_QUEUE).forEach { it.delete() }
+        }
         flushAsync()
     }
 
@@ -57,15 +68,15 @@ object Ha {
 
     private fun flush() {
         if (!configured()) return
-        val files = queueDir().listFiles()?.sortedBy { it.name } ?: return
-        for (f in files) {
+        for (f in queued()) {
             val item = try {
                 JSONObject(f.readText())
             } catch (e: Exception) {
                 f.delete(); continue
             }
-            val ok = post("/api/events/" + item.optString("t"), item.optJSONObject("d")?.toString() ?: "{}")
-            if (!ok) return
+            val code = post("/api/events/" + item.optString("t"), item.optJSONObject("d")?.toString() ?: "{}")
+            // An event Home Assistant cannot read would block all later ones.
+            if (code !in 200..299 && code != 400 && code != 413) return
             f.delete()
         }
     }
@@ -78,7 +89,8 @@ object Ha {
         }
     }
 
-    private fun post(path: String, body: String): Boolean {
+    /** HTTP status, 0 when Home Assistant was not reached. */
+    private fun post(path: String, body: String): Int {
         return try {
             val req = Request.Builder()
                 .url(Prefs.haUrl + path)
@@ -87,11 +99,11 @@ object Ha {
                 .build()
             http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) EventLog.add("HA $path -> HTTP ${r.code}")
-                r.isSuccessful
+                r.code
             }
         } catch (e: Exception) {
             EventLog.add("HA not reachable: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
-            false
+            0
         }
     }
 

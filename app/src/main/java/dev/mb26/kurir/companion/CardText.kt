@@ -1,6 +1,7 @@
 package dev.mb26.kurir.companion
 
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -19,7 +20,7 @@ object CardText {
     private val LIVE = Regex("(?i)out for delivery|being delivered|attempt\\w* to deliver|delivery attempt|(?<!pick up )on (?:its|the) way to you|กำลังนำส่ง")
 
     /** [identity]: shop, product, variation and price, the same for the whole life of an order. [signature]: identity plus the latest news. */
-    data class Shopee(val identity: String, val signature: String, val delivered: Boolean = false)
+    data class Shopee(val identity: String, val signature: String, val delivered: Boolean = false, val refunded: Boolean = false)
 
     /** Null when the upper part of the card (shop, status, product) is not on screen. */
     fun shopee(lines: List<String>, tab: String): Shopee? {
@@ -34,9 +35,10 @@ object CardText {
         if (total < 0) return null
         val amount = (total until rows.size).firstOrNull { AMOUNT.matches(rows[it]) } ?: return null
         val done = rows[status].lowercase() in DONE
-        // The status label changes when the parcel arrives, the order stays the same.
-        val identity = rows.subList(0, amount + 1).mapIndexed { i, s -> if (i == status && done) "To Receive" else s }
-        return Shopee(identity.joinToString(" | "), rows.joinToString(" | "), done && rows.none { REFUNDED.matches(it) })
+        // The status label changes on the way from "To Ship" to "Delivered", the order stays the same.
+        val identity = rows.subList(0, amount + 1).mapIndexed { i, s -> if (i == status) "To Receive" else s }
+        val refunded = rows.any { REFUNDED.matches(it) }
+        return Shopee(identity.joinToString(" | "), rows.joinToString(" | "), done && !refunded, refunded)
     }
 
     /** How far to scroll a list of height [list] so that a card of height [tallest] cut off at the edge is complete on the next screen. */
@@ -53,7 +55,7 @@ object CardText {
         ordersOfParcel.filter { it.isNotEmpty() && it in ordersOfCard }.distinct().singleOrNull()
 
     private val ORDER_NO = Regex(
-        "(?i)(?:order\\s*(?:no\\.?|number|id)|หมายเลขคำสั่งซื้อ|เลขที่คำสั่งซื้อ)\\s*[:#]?\\s*#?([0-9A-Z]{14,20})\\b"
+        "(?i)(?:order\\s*(?:no\\.?|number|id)|หมายเลขคำสั่งซื้อ|เลขที่คำสั่งซื้อ)\\s*[:#]?\\s*#?((?=[0-9A-Z]*\\d)[0-9A-Z]{14,20})\\b"
     )
 
     /** Order number on an order page: the labelled one, or one of the [wanted] numbers; null when it is not on screen. */
@@ -155,7 +157,63 @@ object CardText {
 
     /** Whether a sync that was skipped for low battery is made up for now. */
     fun catchUp(missed: Boolean, charging: Boolean, battery: Int, hour: Int): Boolean =
-        missed && (charging || battery >= MIN_BATTERY) && hour in 7..18
+        missed && (charging || battery >= MIN_BATTERY) && hour in SYNC_HOURS
+
+    /** No sync wakes the tablet outside these hours. */
+    val SYNC_HOURS = 7..18
+
+    /** Minute of the connection check: just before Home Assistant's hourly command at :05. */
+    private const val LINK_MINUTE = 3
+
+    fun nextLinkCheck(now: ZonedDateTime): ZonedDateTime {
+        var at = now.withMinute(LINK_MINUTE).withSecond(0).withNano(0)
+        while (at <= now || at.hour !in SYNC_HOURS) at = at.plusHours(1)
+        return at
+    }
+
+    /**
+     * Cards with the same text on one screen: rows of one card overlap, two equal orders do not. [ranges]: top and
+     * bottom of each card. Returns the number of the order (0, 1, …) for each of them.
+     */
+    fun sameTextOrders(ranges: List<Pair<Int, Int>>): List<Int> {
+        val orders = ArrayList<Pair<Int, Int>>()
+        val sorted = ranges.withIndex().sortedBy { it.value.first }
+        val out = IntArray(ranges.size)
+        for ((i, r) in sorted) {
+            val last = orders.lastOrNull()
+            if (last != null && r.first < last.second) {
+                orders[orders.size - 1] = last.first to maxOf(last.second, r.second)
+            } else {
+                orders.add(r)
+            }
+            out[i] = orders.size - 1
+        }
+        return out.toList()
+    }
+
+    /** Nearly all words of a product name of Home Assistant are on the card; single common words are not enough. */
+    fun sameProduct(name: Set<String>, card: Set<String>): Boolean =
+        name.size >= 2 && name.count { it in card } * 10 >= name.size * 7
+
+    private val DANGER = Regex(
+        "(?i)\\b(order received|received|confirm\\w*|pay now|pay|payment|buy again|cancel\\w*|return\\w*|refund\\w*|" +
+            "rate|rate now|review|write review|contact\\w*|chat\\w*|extend\\w*|delete|remove|accept|submit|" +
+            "add to cart|buy now|checkout|reorder|copy)\\b|ได้รับสินค้า|ยืนยัน|ยกเลิก|คืนเงิน|คืนสินค้า|ชำระ|ซื้ออีกครั้ง|ให้คะแนน|แชท|ลบ|คัดลอก"
+    )
+    private val ACTION = Regex(
+        "(?i)^\\W*(?:(?:btn|button|icon) )?(?:order received|i have received|confirm\\b|pay now|pay$|proceed to pay|place order|" +
+            "buy (?:again|now)|cancel(?: order)?$|cancel order|return ?/ ?refund|request (?:refund|return)|refund$|return$|" +
+            "delete\\b|remove$|checkout|check out|submit\\b|accept$|extend\\b|add to cart|rate(?: now)?$|write review|reorder|" +
+            "ได้รับสินค้า|ยืนยัน|ยกเลิก|คืนเงิน|คืนสินค้า|ชำระ|ซื้ออีกครั้ง)"
+    )
+
+    private fun words(s: String) = s.replace('_', ' ').trim()
+
+    /** A label that starts like a button which confirms, pays, cancels or returns something, however long it is. */
+    fun isAction(s: String): Boolean = ACTION.containsMatchIn(words(s))
+
+    /** A label of a button that must never be pressed. Longer texts only count when they start like one: product names contain such words, too. */
+    fun isDangerous(s: String): Boolean = s.isNotBlank() && (s.length <= 32 && DANGER.containsMatchIn(words(s)) || isAction(s))
 
     /** Status label of a Lazada card, "" for anything else that stands above its event row. */
     fun lazadaStatus(above: List<String>): String =

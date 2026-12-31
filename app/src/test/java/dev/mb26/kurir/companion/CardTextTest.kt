@@ -218,4 +218,55 @@ class CardTextTest {
         assertEquals("In Transit", CardText.lazadaStatus(listOf("To receive", "18", "WHPHous Decoration TH", "In Transit")))
         assertEquals("", CardText.lazadaStatus(listOf("To receive", "18", "WHPHous Decoration TH")))
     }
+
+    @Test fun sameOrderFromToShipToDelivered() {
+        fun c(status: String, tab: String) = CardText.shopee(listOf("Shop", status, "Wood screws 4x40", "x1", "฿99", "Total 1 item:", "฿99"), tab)!!
+        assertEquals(c("To Ship", "To Ship").identity, c("To Receive", "To Receive").identity)
+        assertEquals(c("Delivered", "To Receive").identity, c("To Receive", "To Receive").identity)
+    }
+
+    @Test fun refundedOrderIsNotDelivered() {
+        val c = CardText.shopee(listOf("Shop", "Completed", "Returned toy car", "x1", "฿99", "Total 1 item:", "฿99", "Refunded"), "Completed")!!
+        assertTrue(c.refunded); assertFalse(c.delivered)
+        val open = CardText.shopee(listOf("Shop", "To Receive", "Returned toy car completed", "x1", "฿99", "Total 1 item:", "฿99"), "To Receive")!!
+        assertFalse(open.refunded)
+    }
+
+    @Test fun twoOrdersWithTheSameText() {
+        assertEquals(listOf(0, 1), CardText.sameTextOrders(listOf(100 to 400, 420 to 720)))
+        assertEquals(listOf(1, 0), CardText.sameTextOrders(listOf(420 to 720, 100 to 400)))
+        // Shop row and product row of one card.
+        assertEquals(listOf(0, 0), CardText.sameTextOrders(listOf(100 to 400, 100 to 400)))
+        assertEquals(listOf(0, 0, 1), CardText.sameTextOrders(listOf(100 to 400, 150 to 300, 400 to 700)))
+    }
+
+    @Test fun orderedAgain() {
+        val card = setOf("wood", "screws", "4x40", "box", "shopx", "100")
+        assertTrue(CardText.sameProduct(setOf("wood", "screws", "4x40"), card))
+        assertFalse(CardText.sameProduct(setOf("wood", "glue", "bottle", "box"), card))
+        assertFalse(CardText.sameProduct(setOf("box"), card))
+    }
+
+    @Test fun orderNumberNeedsADigit() {
+        assertEquals(null, CardText.orderNumber("Order ID\nCONFIRMATIONSENT", emptySet()))
+        assertEquals("2612283FPRFD4C", CardText.orderNumber("Order ID #2612283fprfd4c", emptySet()))
+    }
+
+    @Test fun buttonsThatMustNotBePressed() {
+        for (s in listOf("Order Received", "Order Received - Confirm that you got it", "Confirm that you have received the order",
+            "btn_order_received", "btn_confirm", "Pay Now", "Buy Again", "Cancel Order", "Return/Refund", "ยืนยันการรับสินค้า")) {
+            assertTrue(s, CardText.isAction(s)); assertTrue(s, CardText.isDangerous(s))
+        }
+        // Products and events that only contain such words can still be opened.
+        for (s in listOf("Noise Cancelling Earbuds", "Remote control with copy function", "Returnable spring for doors", "View Order", "To Receive",
+            "30 Dec-2 Jan Your package has been handed over", "Payment terminal holder", "Paper roll")) assertFalse(s, CardText.isAction(s))
+    }
+
+    @Test fun linkCheckBeforeEveryHourlySync() {
+        fun next(s: String) = CardText.nextLinkCheck(java.time.ZonedDateTime.parse(s)).toString().take(16)
+        assertEquals("2026-12-31T18:03", next("2026-12-31T17:20:00+07:00"))
+        assertEquals("2026-12-31T08:03", next("2026-12-31T07:03:00+07:00"))
+        assertEquals("2027-01-01T07:03", next("2026-12-31T18:03:00+07:00"))
+        assertEquals("2026-12-31T07:03", next("2026-12-31T02:00:00+07:00"))
+    }
 }

@@ -28,7 +28,7 @@ object Updater {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false) // never from https to http
             .build()
     }
 
@@ -78,7 +78,7 @@ object Updater {
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
                             val a = assets.getJSONObject(i)
-                            if (a.optString("name").endsWith(".apk")) url = a.optString("browser_download_url")
+                            if (a.optString("name").endsWith(".apk") && a.optString("browser_download_url").startsWith("https://")) url = a.optString("browser_download_url")
                         }
                     }
                     if (tag.isNotEmpty() && url.isNotEmpty()) {

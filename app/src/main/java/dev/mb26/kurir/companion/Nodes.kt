@@ -161,13 +161,7 @@ object Nodes {
 
 /** Decides which nodes may be clicked: never buttons that confirm, pay, cancel, rate or chat. */
 object Safety {
-    private val danger = Regex(
-        "(?i)\\b(order received|received|confirm\\w*|pay now|pay|payment|buy again|cancel\\w*|return\\w*|refund\\w*|" +
-            "rate|rate now|review|write review|contact\\w*|chat\\w*|extend\\w*|delete|remove|accept|submit|" +
-            "add to cart|buy now|checkout|reorder|copy)\\b|ได้รับสินค้า|ยืนยัน|ยกเลิก|คืนเงิน|คืนสินค้า|ชำระ|ซื้ออีกครั้ง|ให้คะแนน|แชท|ลบ|คัดลอก"
-    )
-
-    fun dangerousLabel(s: String): Boolean = s.isNotBlank() && s.length <= 32 && danger.containsMatchIn(s)
+    fun dangerousLabel(s: String): Boolean = CardText.isDangerous(s)
 
     fun isSafe(target: AccessibilityNodeInfo): Boolean {
         if (dangerousLabel(Nodes.label(target))) return false
@@ -175,9 +169,20 @@ object Safety {
         if (own.size <= 2 && own.any { dangerousLabel(it) }) return false
         val buttons = Nodes.all(target, 60) { it != target && it.isClickable }
         for (b in buttons) {
-            if (Nodes.lines(b, 20).any { dangerousLabel(it) }) return false
+            if (dangerousLabel(Nodes.label(b)) || Nodes.lines(b, 20).any { dangerousLabel(it) }) return false
         }
         return true
+    }
+
+    /** For taps by position: neither the text itself nor a button on top of it may be one that does something. */
+    fun isSafeTap(root: AccessibilityNodeInfo?, target: AccessibilityNodeInfo): Boolean {
+        if (CardText.isAction(Nodes.label(target))) return false
+        val b = Nodes.bounds(target)
+        val limit = root?.let { Nodes.bounds(it).height() / 4 } ?: return false
+        return Nodes.find(root) { n ->
+            n.isVisibleToUser && CardText.isAction(Nodes.label(n)) &&
+                Nodes.bounds(n).let { it.height() < limit && it.contains(b.centerX(), b.centerY()) }
+        } == null
     }
 }
 

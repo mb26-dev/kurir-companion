@@ -2,6 +2,7 @@ package dev.mb26.kurir.companion
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -18,6 +19,7 @@ class HaSocket(private val listener: Listener) {
 
     companion object {
         const val COMMAND_EVENT = "kurir_companion_command"
+        private const val ANSWER_MS = 8_000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -26,6 +28,7 @@ class HaSocket(private val listener: Listener) {
     @Volatile private var running = false
     private var nextId = 1
     private var backoff = 5_000L
+    @Volatile private var lastMessage = 0L
 
     @Volatile var state = "stopped"
         private set
@@ -47,6 +50,39 @@ class HaSocket(private val listener: Listener) {
     fun restart() {
         stop()
         start()
+    }
+
+    /**
+     * Asks Home Assistant for a sign of life and connects again when there is none. While the tablet sleeps, the
+     * regular pings stand still, so a connection can be gone without anybody noticing.
+     */
+    fun check() {
+        handler.post {
+            if (!running) return@post
+            val asked = SystemClock.elapsedRealtime()
+            if (!send(JSONObject().put("type", "ping"))) {
+                if (state != "connecting") reconnect()
+                return@post
+            }
+            val gen = generation
+            handler.postDelayed({
+                if (gen == generation && running && lastMessage < asked) {
+                    EventLog.add("HA websocket did not answer, connecting again")
+                    reconnect()
+                }
+            }, ANSWER_MS)
+        }
+    }
+
+    private fun reconnect() {
+        handler.removeCallbacksAndMessages(null)
+        val old = ws
+        ws = null
+        generation++
+        // Not close(): a dead connection never confirms it.
+        old?.cancel()
+        backoff = 5_000L
+        connect()
     }
 
     /** Sends a one-shot websocket command; returns false when not connected. */
@@ -83,20 +119,26 @@ class HaSocket(private val listener: Listener) {
         }
         ws = Ha.http.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (gen == generation) handle(webSocket, text)
+                handler.post { if (gen == generation) handle(webSocket, text) }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // Home Assistant restarts: without an answer the connection would look alive until the next ping.
+                webSocket.close(1000, null)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (gen == generation) lost("connection failed: ${t.message ?: t.javaClass.simpleName}")
+                handler.post { if (gen == generation) lost("connection failed: ${t.message ?: t.javaClass.simpleName}") }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (gen == generation) lost("closed ($code)")
+                handler.post { if (gen == generation) lost("closed ($code)") }
             }
         })
     }
 
     private fun handle(socket: WebSocket, text: String) {
+        lastMessage = SystemClock.elapsedRealtime()
         val m = try {
             JSONObject(text)
         } catch (e: Exception) {

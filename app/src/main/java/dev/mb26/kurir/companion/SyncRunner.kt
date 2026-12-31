@@ -26,6 +26,8 @@ object SyncRunner {
     /** Longest wait for the tablet to become idle before a scheduled sync is skipped. */
     private const val MAX_WAIT_MS = 45 * 60 * 1000L
     private const val POLL_MS = 20_000L
+    /** More than the longest sync needs (three Shopee lists); released as soon as it is done. */
+    private const val SYNC_MS = 20 * 60 * 1000L
     /** Syncs skipped for low battery (below [CardText.MIN_BATTERY], not charging), by shop app: made up for later. */
     private val missed = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     /** A screen that is still on this soon after our own lock is still going off: treat it as off. */
@@ -37,9 +39,15 @@ object SyncRunner {
         private set
     @Volatile private var lockedAt = 0L
 
+    /** What a waiting sync has to do: a newer command for the same shop replaces it. */
+    private class Job(
+        val requestId: String, val details: Boolean?, val force: Boolean, val wanted: List<String>, val discover: Boolean,
+    )
+    private val waiting = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
     /**
      * Queues a sync. [force] runs it even while the tablet is in use (the buttons in the app do that).
-     * A second request for a shop that is already waiting is dropped.
+     * A second request for a shop that is already waiting takes the place of the first: it knows the open orders of now.
      */
     fun request(
         ctx: Context,
@@ -51,17 +59,33 @@ object SyncRunner {
         discover: Boolean = wanted.isEmpty(),
     ) {
         val shop = Prefs.shopOf(pkg)
-        if (!queued.add(pkg)) {
-            EventLog.add("Sync $shop already queued")
-            return
+        val job = Job(requestId, details, force, wanted, discover)
+        synchronized(waiting) {
+            if (!queued.add(pkg)) {
+                val old = waiting[pkg]
+                if (old == null) {
+                    EventLog.add("Sync $shop is already running")
+                } else {
+                    waiting[pkg] = Job(requestId, details, force || old.force, wanted, discover || old.discover)
+                    EventLog.add("Sync $shop already queued, now with the newest orders")
+                }
+                return
+            }
+            waiting[pkg] = job
         }
         EventLog.add("Sync queued: $shop")
         val app = ctx.applicationContext
         exec.execute {
+            var later: Job? = null
             try {
-                runSync(app, pkg, requestId, details ?: Prefs.readDetails, force, wanted, discover)
+                later = runSync(app, pkg)
             } finally {
-                queued.remove(pkg)
+                synchronized(waiting) {
+                    waiting.remove(pkg)
+                    queued.remove(pkg)
+                }
+                // Only now: a catch-up that starts at once must not find this one still queued.
+                later?.let { missed[pkg] = { request(app, pkg, it.requestId, it.details, false, it.wanted, it.discover) } }
             }
         }
     }
@@ -107,6 +131,8 @@ object SyncRunner {
         val until = System.currentTimeMillis() + MAX_WAIT_MS
         while (System.currentTimeMillis() < until) {
             Thread.sleep(POLL_MS)
+            // Somebody pressed a sync button in the app: the tablet may be taken over now.
+            if (waiting.values.any { it.force }) return true
             if (!inUse(ctx)) {
                 // Give a screen that just went off a moment, the user may only have pressed power.
                 Thread.sleep(5_000)
@@ -124,39 +150,44 @@ object SyncRunner {
                 acquire(ms)
             }
 
-    private fun runSync(ctx: Context, pkg: String, rid: String, details: Boolean, force: Boolean, wanted: List<String>, discover: Boolean) {
+    /** Runs the waiting sync of a shop. Returns it when it was skipped for low battery and has to be made up for. */
+    private fun runSync(ctx: Context, pkg: String): Job? {
         val shop = Prefs.shopOf(pkg)
-        // Keeps the CPU running for this sync only, including the wait for an idle tablet.
-        val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + 10 * 60 * 1000L)
-        try {
+        fun job() = waiting.getValue(pkg)
+        fun skip(why: String, error: String) {
+            lastResult = "$shop skipped: $why"
+            EventLog.add("Sync $shop skipped: $why")
+            Ha.fireEvent(
+                "kurir_companion_sync",
+                JSONObject().put("shop", shop).put("request_id", job().requestId).put("ok", false)
+                    .put("skipped", true).put("error", error).put("finished", Time.iso())
+            )
+            setBusy("")
+        }
+        /** Battery level when it is too low for a sync, else null. */
+        fun tooLow(): Int? {
             val bm = ctx.getSystemService(BatteryManager::class.java)
             val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            if (!force && !bm.isCharging && level in 0 until CardText.MIN_BATTERY) {
-                missed[pkg] = { request(ctx, pkg, rid, details, false, wanted, discover) }
-                val msg = "skipped: battery $level %"
-                lastResult = "$shop $msg"
-                EventLog.add("Sync $shop $msg")
-                Ha.fireEvent(
-                    "kurir_companion_sync",
-                    JSONObject().put("shop", shop).put("request_id", rid).put("ok", false)
-                        .put("skipped", true).put("error", "battery low").put("finished", Time.iso())
-                )
-                setBusy("")
-                return
+            return level.takeIf { !job().force && !bm.isCharging && it in 0 until CardText.MIN_BATTERY }
+        }
+        // Keeps the CPU running for this sync only, including the wait for an idle tablet.
+        val cpu = cpuLock(ctx, "kurir:sync-cpu", MAX_WAIT_MS + SYNC_MS)
+        try {
+            tooLow()?.let { skip("battery $it %", "battery low"); return job() }
+            if (!job().force && !waitUntilIdle(ctx, shop)) {
+                skip("tablet in use", "tablet in use")
+                return null
             }
-            if (!force && !waitUntilIdle(ctx, shop)) {
-                val msg = "skipped: tablet in use"
-                lastResult = "$shop $msg"
-                EventLog.add("Sync $shop $msg")
-                Ha.fireEvent(
-                    "kurir_companion_sync",
-                    JSONObject().put("shop", shop).put("request_id", rid).put("ok", false)
-                        .put("skipped", true).put("error", "tablet in use").put("finished", Time.iso())
-                )
-                setBusy("")
-                return
+            // The wait can take most of an hour.
+            tooLow()?.let { skip("battery $it %", "battery low"); return job() }
+            if (!job().force && java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) !in CardText.SYNC_HOURS) {
+                skip("too late in the day", "too late")
+                return null
             }
-            runSyncNow(ctx, pkg, shop, rid, details, wanted, discover)
+            // From here on a new command is not for this sync any more.
+            val now = synchronized(waiting) { waiting.remove(pkg)!! }
+            runSyncNow(ctx, pkg, shop, now.requestId, now.details ?: Prefs.readDetails, now.wanted, now.discover)
+            return null
         } finally {
             if (cpu.isHeld) cpu.release()
         }
@@ -265,7 +296,11 @@ object SyncRunner {
         extra.optJSONArray("orders")?.let { for (i in 0 until it.length()) orders.put(it.get(i)) }
         val text = extra.optString("list_text")
         if (text.isNotEmpty()) res.put("list_text", (res.optString("list_text") + "\n--- $tab ---\n" + text).take(16000))
-        for (k in listOf("pages", "opened", "unchanged", "scrolls")) res.put(k, res.optInt(k) + extra.optInt(k))
+        extra.optJSONArray("closed_items")?.let { more ->
+            val all = res.optJSONArray("closed_items") ?: JSONArray().also { res.put("closed_items", it) }
+            for (i in 0 until more.length()) all.put(more.get(i))
+        }
+        for (k in listOf("pages", "opened", "unchanged", "scrolls", "maps")) res.put(k, res.optInt(k) + extra.optInt(k))
         val tns = LinkedHashSet<String>()
         for (src in listOf(res, extra)) src.optJSONArray("tracking_numbers")?.let { for (i in 0 until it.length()) tns.add(it.getString(i)) }
         res.put("tracking_numbers", JSONArray(tns.toList()))
@@ -274,6 +309,8 @@ object SyncRunner {
     private fun runDump(ctx: Context, rid: String, open: String) {
         var lock: PowerManager.WakeLock? = null
         setBusy("dump")
+        val screenWasOff = !inUse(ctx)
+        var opened = ""
         try {
             val a = ShopAccessibilityService.instance ?: throw SyncError("accessibility service is not enabled")
             lock = wake(ctx)
@@ -283,6 +320,7 @@ object SyncRunner {
                 else -> ""
             }
             if (pkg.isNotEmpty()) {
+                opened = pkg
                 ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
                     it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     ctx.startActivity(it)
@@ -300,7 +338,19 @@ object SyncRunner {
         } catch (e: Throwable) {
             Ha.fireEvent("kurir_companion_dump", JSONObject().put("request_id", rid).put("error", e.message ?: "error"))
         } finally {
+            // As after a sync: nothing may stay on that was off before.
+            if (screenWasOff) {
+                try {
+                    if (opened.isNotEmpty()) releaseShop(ctx, opened)
+                    ShopAccessibilityService.instance?.home()
+                } catch (_: Exception) {
+                }
+            }
             lock?.let { if (it.isHeld) it.release() }
+            if (screenWasOff) {
+                ShopAccessibilityService.instance?.lockScreen()
+                lockedAt = System.currentTimeMillis()
+            }
             setBusy("")
         }
     }
@@ -312,7 +362,7 @@ object SyncRunner {
         val wl = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "kurir:sync"
         )
-        wl.acquire(6 * 60 * 1000L)
+        wl.acquire(SYNC_MS)
         if (!pm.isInteractive || km.isKeyguardLocked) {
             ctx.startActivity(
                 Intent(ctx, WakeActivity::class.java)
